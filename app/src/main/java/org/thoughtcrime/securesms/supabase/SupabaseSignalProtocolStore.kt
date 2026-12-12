@@ -477,7 +477,7 @@ class SupabaseSignalProtocolStore(
       val all = state.optJSONObject(KEY_SENDER_SHARED)
       if (all != null) {
         val remove = addresses.map { it.name + ADDRESS_SEPARATOR + it.deviceId }.toSet()
-        all.keys().toList().forEach { distribution ->
+        all.keys().asSequence().toList().forEach { distribution ->
           val rows = all.optJSONArray(distribution) ?: return@forEach
           val kept = JSONArray()
           for (index in 0 until rows.length()) {
