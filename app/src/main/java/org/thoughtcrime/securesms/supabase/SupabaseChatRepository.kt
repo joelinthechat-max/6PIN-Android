@@ -226,6 +226,62 @@ class SupabaseChatRepository(
       ?: throw IllegalStateException("Supabase did not return the created message.")
   }
 
+  /**
+   * Marks a message as delivered on the current signed-in account.
+   * The message_receipts primary key is (message_id, user_id).
+   */
+  suspend fun markMessageDelivered(messageId: String) {
+    require(messageId.isNotBlank()) { "Message ID is required." }
+    val receipt = JSONObject()
+      .put("message_id", messageId)
+      .put("user_id", requireUserId())
+      .put("delivered_at", "now()")
+
+    restClient.request(
+      method = "POST",
+      path = "rest/v1/message_receipts",
+      queryParameters = mapOf("on_conflict" to "message_id,user_id"),
+      body = receipt.toString(),
+      headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+    )
+  }
+
+  /**
+   * Marks a message as read. Read implies delivered, so both timestamps are set.
+   */
+  suspend fun markMessageRead(messageId: String) {
+    require(messageId.isNotBlank()) { "Message ID is required." }
+    val now = java.time.Instant.now().toString()
+    val receipt = JSONObject()
+      .put("message_id", messageId)
+      .put("user_id", requireUserId())
+      .put("delivered_at", now)
+      .put("read_at", now)
+
+    restClient.request(
+      method = "POST",
+      path = "rest/v1/message_receipts",
+      queryParameters = mapOf("on_conflict" to "message_id,user_id"),
+      body = receipt.toString(),
+      headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+    )
+  }
+
+  suspend fun listMessageReceipts(messageId: String): JSONArray {
+    require(messageId.isNotBlank()) { "Message ID is required." }
+    return JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/message_receipts",
+        queryParameters = mapOf(
+          "message_id" to "eq.$messageId",
+          "select" to "message_id,user_id,delivered_at,read_at",
+          "order" to "delivered_at.asc"
+        )
+      )
+    )
+  }
+
   suspend fun registerPushDevice(fcmToken: String) {
     require(fcmToken.isNotBlank()) { "FCM token is required." }
 
