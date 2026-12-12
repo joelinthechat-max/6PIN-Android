@@ -13,6 +13,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.OpenableColumns
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,6 +27,8 @@ import org.thoughtcrime.securesms.supabase.SupabaseClientFactory
 import org.thoughtcrime.securesms.supabase.SupabasePushRegistration
 import org.thoughtcrime.securesms.supabase.SupabaseLibsignalManager
 import org.thoughtcrime.securesms.supabase.SupabaseSignalProtocolStore
+import org.thoughtcrime.securesms.supabase.EncryptedAttachmentService
+import org.thoughtcrime.securesms.supabase.DecryptedSixPinAttachment
 import java.util.UUID
 
 /**
@@ -38,8 +42,39 @@ class SupabaseAuthActivity : AppCompatActivity() {
   private var libsignalManager: SupabaseLibsignalManager? = null
   private var activeComposer: EditText? = null
   private var activeSendButton: Button? = null
+  private var activeAttachButton: Button? = null
   private var deviceSetupMessage: String? = null
   private val outgoingMessagePreviews = linkedMapOf<String, String>()
+  private var pendingDecryptedAttachment: DecryptedSixPinAttachment? = null
+
+  private val attachmentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val conversationId = activeConversationId
+    if (uri != null && conversationId != null) {
+      sendPickedAttachment(uri, conversationId)
+    }
+  }
+
+  private val attachmentSaver = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+    val attachment = pendingDecryptedAttachment
+    pendingDecryptedAttachment = null
+    if (uri != null && attachment != null) {
+      lifecycleScope.launch {
+        try {
+          withContext(Dispatchers.IO) {
+            contentResolver.openOutputStream(uri)?.use { it.write(attachment.bytes) }
+              ?: throw IllegalStateException("Could not create the selected download file.")
+          }
+          activeConversationStatus?.text = "Attachment saved to your selected location."
+        } catch (error: Exception) {
+          activeConversationStatus?.text = "Could not save attachment: ${safeError(error)}"
+        } finally {
+          attachment.bytes.fill(0)
+        }
+      }
+    } else {
+      attachment?.bytes?.fill(0)
+    }
+  }
   private lateinit var emailInput: EditText
   private lateinit var passwordInput: EditText
   private lateinit var confirmPasswordInput: EditText
@@ -708,9 +743,17 @@ class SupabaseAuthActivity : AppCompatActivity() {
     }
     activeComposer = composer
     activeSendButton = send
+    val attach = Button(this).apply {
+      text = "+"
+      contentDescription = "Attach encrypted file"
+      isEnabled = false
+      setOnClickListener { attachmentPicker.launch(arrayOf("*/*")) }
+    }
+    composerRow.addView(attach, LinearLayout.LayoutParams(dp(48), dp(52)))
     composerRow.addView(composer, LinearLayout.LayoutParams(0, dp(52), 1f))
-    composerRow.addView(send, LinearLayout.LayoutParams(dp(92), dp(52)))
+    composerRow.addView(send, LinearLayout.LayoutParams(dp(76), dp(52)))
     root.addView(composerRow, matchWrap())
+    activeAttachButton = attach
     setContentView(root)
 
     refreshConversationMessages(conversationId)
@@ -742,8 +785,9 @@ class SupabaseAuthActivity : AppCompatActivity() {
     val manager = libsignalManager
     val composer = activeComposer
     val send = activeSendButton
+    val attach = activeAttachButton
     val status = activeConversationStatus
-    if (manager == null || composer == null || send == null) {
+    if (manager == null || composer == null || send == null || attach == null) {
       status?.text = deviceSetupMessage ?: "This device is not registered for secure messaging."
       return
     }
@@ -762,6 +806,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           composer.hint = "Message (end-to-end encrypted)"
           composer.isEnabled = true
           send.isEnabled = true
+          attach.isEnabled = true
           status?.text = "Secure session ready for $count recipient device(s). Messages are encrypted separately for each device."
         }
       } catch (error: Exception) {
@@ -812,7 +857,79 @@ class SupabaseAuthActivity : AppCompatActivity() {
         if (activeConversationId == conversationId) {
           composer.isEnabled = true
           send.isEnabled = true
+          activeAttachButton?.isEnabled = true
         }
+      }
+    }
+  }
+
+  private fun sendPickedAttachment(uri: Uri, conversationId: String) {
+    val bundle = clients ?: return
+    val manager = libsignalManager ?: return
+    activeConversationStatus?.text = "Encrypting attachment on this device…"
+    activeComposer?.isEnabled = false
+    activeSendButton?.isEnabled = false
+    activeAttachButton?.isEnabled = false
+
+    lifecycleScope.launch {
+      try {
+        val bytes = withContext(Dispatchers.IO) {
+          contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Could not read the selected attachment.")
+        }
+        val name = resolveDisplayName(uri)
+        val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
+        EncryptedAttachmentService(bundle.chatRepository, manager).send(
+          conversationId = conversationId,
+          fileName = name,
+          mimeType = mimeType,
+          plaintext = bytes
+        )
+        bytes.fill(0)
+        activeConversationStatus?.text = "Attachment encrypted and sent."
+        refreshConversationMessages(conversationId)
+      } catch (error: Exception) {
+        activeConversationStatus?.text = "Attachment was not sent: ${safeError(error)}"
+      } finally {
+        if (activeConversationId == conversationId) {
+          activeComposer?.isEnabled = true
+          activeSendButton?.isEnabled = true
+          activeAttachButton?.isEnabled = true
+        }
+      }
+    }
+  }
+
+  private fun resolveDisplayName(uri: Uri): String {
+    return runCatching {
+      contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+        } else {
+          null
+        }
+      }
+    }.getOrNull()?.takeIf { it.isNotBlank() }?.take(120) ?: "attachment"
+  }
+
+  private fun downloadAndSaveAttachment(
+    conversationId: String,
+    senderUserId: String,
+    encryptedEnvelope: String
+  ) {
+    val bundle = clients ?: return
+    val manager = libsignalManager ?: return
+    activeConversationStatus?.text = "Decrypting and downloading attachment…"
+    lifecycleScope.launch {
+      try {
+        val attachment = EncryptedAttachmentService(bundle.chatRepository, manager)
+          .download(conversationId, senderUserId, encryptedEnvelope)
+          ?: throw IllegalStateException("This attachment was encrypted for another device.")
+        pendingDecryptedAttachment?.bytes?.fill(0)
+        pendingDecryptedAttachment = attachment
+        attachmentSaver.launch(attachment.fileName)
+      } catch (error: Exception) {
+        activeConversationStatus?.text = "Could not download attachment: ${safeError(error)}"
       }
     }
   }
@@ -933,6 +1050,9 @@ class SupabaseAuthActivity : AppCompatActivity() {
         libsignalManager = null
         activeComposer = null
         activeSendButton = null
+        activeAttachButton = null
+        pendingDecryptedAttachment?.bytes?.fill(0)
+        pendingDecryptedAttachment = null
         outgoingMessagePreviews.clear()
         deviceSetupMessage = null
         buildScreen()
