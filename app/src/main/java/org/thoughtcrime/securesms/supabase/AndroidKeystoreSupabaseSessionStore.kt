@@ -19,7 +19,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class AndroidKeystoreSupabaseSessionStore(
   context: Context
-) : SupabaseSessionProvider {
+) : SupabaseSessionStore {
   private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
   override fun currentSession(): SupabaseSession? = synchronized(lock) {
@@ -48,7 +48,7 @@ class AndroidKeystoreSupabaseSessionStore(
     }
   }
 
-  fun saveSession(session: SupabaseSession) = synchronized(lock) {
+  override fun saveSession(session: SupabaseSession) = synchronized(lock) {
     val json = JSONObject()
       .put("user_id", session.userId)
       .put("email", session.email ?: JSONObject.NULL)
@@ -63,7 +63,7 @@ class AndroidKeystoreSupabaseSessionStore(
     }
   }
 
-  fun clearSession() = synchronized(lock) {
+  override fun clearSession() = synchronized(lock) {
     clearSessionLocked(deleteKeystoreKey = true)
   }
 
