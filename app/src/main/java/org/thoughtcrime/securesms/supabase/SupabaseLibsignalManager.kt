@@ -108,6 +108,22 @@ class SupabaseLibsignalManager(
     }
   }
 
+  suspend fun prepareConversationForSending(conversationId: String): Int {
+    establishConversationSessions(conversationId)
+    val devices = repository.listConversationDevices(conversationId)
+    var readyCount = 0
+    for (index in 0 until devices.length()) {
+      val remote = devices.optJSONObject(index) ?: continue
+      val userId = remote.optString("user_id")
+      val deviceId = remote.optString("id")
+      val deviceNumber = remote.optInt("device_number", 0)
+      if (userId.isBlank() || deviceId.isBlank() || deviceNumber !in 1..255) continue
+      if (userId == store.userId || deviceId == store.deviceId()) continue
+      if (store.containsSession(SignalProtocolAddress(userId, deviceNumber))) readyCount++
+    }
+    return readyCount
+  }
+
   /**
    * Encrypts a message separately for every active device belonging to another
    * conversation member. The server receives only a JSON envelope of libsignal
