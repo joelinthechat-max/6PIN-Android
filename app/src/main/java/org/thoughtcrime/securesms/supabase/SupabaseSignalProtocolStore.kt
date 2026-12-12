@@ -478,19 +478,21 @@ class SupabaseSignalProtocolStore(
 
   override fun clearSenderKeySharedWith(addresses: Collection<SignalProtocolAddress>) {
     updateState { state ->
-      val all = state.optJSONObject(KEY_SENDER_SHARED) ?: return@updateState
-      val remove = addresses.map { it.name + ADDRESS_SEPARATOR + it.deviceId }.toSet()
-      all.keys().toList().forEach { distribution ->
-        val rows = all.optJSONArray(distribution) ?: return@forEach
-        val kept = JSONArray()
-        for (index in 0 until rows.length()) {
-          val row = rows.optJSONObject(index) ?: continue
-          val key = row.optString("name") + ADDRESS_SEPARATOR + row.optInt("device_id")
-          if (key !in remove) kept.put(row)
+      val all = state.optJSONObject(KEY_SENDER_SHARED)
+      if (all != null) {
+        val remove = addresses.map { it.name + ADDRESS_SEPARATOR + it.deviceId }.toSet()
+        all.keys().toList().forEach { distribution ->
+          val rows = all.optJSONArray(distribution) ?: return@forEach
+          val kept = JSONArray()
+          for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val key = row.optString("name") + ADDRESS_SEPARATOR + row.optInt("device_id")
+            if (key !in remove) kept.put(row)
+          }
+          if (kept.length() == 0) all.remove(distribution) else all.put(distribution, kept)
         }
-        if (kept.length() == 0) all.remove(distribution) else all.put(distribution, kept)
+        state.put(KEY_SENDER_SHARED, all)
       }
-      state.put(KEY_SENDER_SHARED, all)
     }
   }
 
