@@ -121,6 +121,7 @@ import org.thoughtcrime.securesms.components.compose.ConnectivityWarningBottomSh
 import org.thoughtcrime.securesms.components.compose.DeviceSpecificNotificationBottomSheet
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsActivity
 import org.thoughtcrime.securesms.auth.SupabaseAuthActivity
+import org.thoughtcrime.securesms.supabase.SupabaseApiException
 import org.thoughtcrime.securesms.supabase.SupabaseClientFactory
 import org.thoughtcrime.securesms.supabase.SupabasePushRegistration
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsActivity.Companion.manageSubscriptions
@@ -737,6 +738,7 @@ class MainActivity :
 
   override fun onResume() {
     super.onResume()
+    refreshSixPinSession()
     if (coverHold == CoverHold.AWAITING_STOP) {
       coverHold = CoverHold.NONE
     }
@@ -1160,6 +1162,38 @@ class MainActivity :
     }
 
     onGranted()
+  }
+
+  private var sixPinAuthRedirectInProgress = false
+
+  private fun refreshSixPinSession() {
+    if (sixPinAuthRedirectInProgress) return
+    lifecycleScope.launch {
+      val bundle = runCatching { SupabaseClientFactory.create(this@MainActivity) }.getOrNull() ?: return@launch
+      try {
+        val session = bundle.authApi.refreshSessionIfNeeded()
+        if (session == null) {
+          redirectToSixPinSignIn()
+        } else {
+          bundle.authApi.getCurrentUser(session)
+        }
+      } catch (error: SupabaseApiException) {
+        if (error.statusCode == 400 || error.statusCode == 401) {
+          redirectToSixPinSignIn()
+        }
+      } catch (_: Exception) {
+        // Keep the local session during transient network failures.
+      }
+    }
+  }
+
+  private fun redirectToSixPinSignIn() {
+    if (sixPinAuthRedirectInProgress || isFinishing) return
+    sixPinAuthRedirectInProgress = true
+    startActivity(Intent(this, SupabaseAuthActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+    })
+    finish()
   }
 
   private fun signOutFromSupabase() {
