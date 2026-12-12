@@ -18,6 +18,7 @@ import org.thoughtcrime.securesms.MainActivity
 import org.thoughtcrime.securesms.supabase.SupabaseApiException
 import org.thoughtcrime.securesms.supabase.SupabaseClientBundle
 import org.thoughtcrime.securesms.supabase.SupabaseClientFactory
+import org.thoughtcrime.securesms.supabase.SupabasePushRegistration
 
 /**
  * 6PIN's Supabase email/password entry point.
@@ -291,6 +292,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
   }
 
   private fun openMainApp() {
+    SupabasePushRegistration.registerCurrentToken(this)
     startActivity(android.content.Intent(this, MainActivity::class.java).apply {
       flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
     })
