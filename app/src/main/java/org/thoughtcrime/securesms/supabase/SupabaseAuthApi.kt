@@ -18,7 +18,7 @@ class SupabaseAuthApi(
   private val restClient: SupabaseRestClient,
   private val sessionStore: SupabaseSessionStore? = null
 ) {
-  suspend fun signUp(email: String, password: String): SupabaseSignUpResult {
+  suspend fun signUp(email: String, password: String, redirectTo: String? = null): SupabaseSignUpResult {
     require(email.isNotBlank()) { "Email is required." }
     require(password.isNotEmpty()) { "Password is required." }
 
@@ -26,6 +26,7 @@ class SupabaseAuthApi(
       restClient.request(
         method = "POST",
         path = "auth/v1/signup",
+        queryParameters = redirectTo?.takeIf { it.isNotBlank() }?.let { mapOf("redirect_to" to it) } ?: emptyMap(),
         body = JSONObject()
           .put("email", email.trim())
           .put("password", password)
@@ -75,11 +76,12 @@ class SupabaseAuthApi(
    * Sends Supabase's confirmation email again for an account that has not
    * completed email verification.
    */
-  suspend fun resendSignupConfirmation(email: String) {
+  suspend fun resendSignupConfirmation(email: String, redirectTo: String? = null) {
     require(email.isNotBlank()) { "Email is required." }
     restClient.request(
       method = "POST",
       path = "auth/v1/resend",
+      queryParameters = redirectTo?.takeIf { it.isNotBlank() }?.let { mapOf("redirect_to" to it) } ?: emptyMap(),
       body = JSONObject()
         .put("type", "signup")
         .put("email", email.trim())
@@ -146,6 +148,39 @@ class SupabaseAuthApi(
       authenticated = false,
       bearerToken = session.accessToken
     )
+  }
+
+  /**
+   * Persists an access/refresh token pair returned by Supabase's email-link
+   * redirect. The access token is validated against /auth/v1/user before use.
+   */
+  suspend fun adoptRedirectSession(
+    accessToken: String,
+    refreshToken: String,
+    expiresInSeconds: Long
+  ): SupabaseSession {
+    require(accessToken.isNotBlank()) { "Access token is required." }
+    require(refreshToken.isNotBlank()) { "Refresh token is required." }
+    require(expiresInSeconds > 0L) { "Session expiry must be positive." }
+
+    val user = JSONObject(
+      restClient.request(
+        method = "GET",
+        path = "auth/v1/user",
+        authenticated = false,
+        bearerToken = accessToken
+      )
+    )
+    val userId = user.optString("id")
+    require(userId.isNotBlank()) { "Supabase did not identify the verified account." }
+
+    return SupabaseSession(
+      userId = userId,
+      email = user.optString("email").takeIf { it.isNotBlank() },
+      accessToken = accessToken,
+      refreshToken = refreshToken,
+      expiresAtEpochSeconds = System.currentTimeMillis() / 1000L + expiresInSeconds
+    ).also { sessionStore?.saveSession(it) }
   }
 
   /** Clears a locally persisted session when the user chooses sign out. */
