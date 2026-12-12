@@ -235,7 +235,7 @@ class SupabaseChatRepository(
     val receipt = JSONObject()
       .put("message_id", messageId)
       .put("user_id", requireUserId())
-      .put("delivered_at", "now()")
+      .put("delivered_at", java.time.Instant.now().toString())
 
     restClient.request(
       method = "POST",
