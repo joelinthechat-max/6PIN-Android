@@ -222,7 +222,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
     return EditText(this).apply {
       hint = hintText
       inputType = inputTypeValue
-      singleLine = true
+      isSingleLine = true
       textSize = 16f
       setPadding(dp(14), dp(12), dp(14), dp(12))
       setTextColor(Color.rgb(24, 38, 65))
@@ -645,7 +645,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
   private fun promptForNewChat() {
     val entry = EditText(this).apply {
       hint = "6PIN username or display name"
-      singleLine = true
+      isSingleLine = true
       setPadding(dp(12), dp(8), dp(12), dp(8))
     }
     AlertDialog.Builder(this)
