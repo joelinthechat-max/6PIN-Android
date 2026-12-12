@@ -22,6 +22,8 @@ to source control, or a public build artifact.
 
 ## Included contracts
 
+- SupabaseClientFactory creates a shared bundle of the encrypted session store, REST client, Auth API, and chat repository. It returns null until a publishable key is provided.
+
 - SupabaseConfiguration reads build-time configuration and rejects secret keys.
 - SupabaseRestClient adds the publishable API key and the current user's access
   token, and executes network calls off the main thread.
@@ -41,7 +43,7 @@ calling application still has to provide and wire:
 
 1. An encrypted on-device SupabaseSessionProvider implementation. The included
    interface intentionally does not persist access or refresh tokens.
-2. The registration/login UI and lifecycle/session refresh handling.
+2. The registration/login UI and lifecycle wiring. Call refreshSessionIfNeeded before authenticated requests when resuming the app.
 3. A real libsignal session/key-bootstrap layer that produces the ciphertext
    passed to SupabaseEncryptedTextPayload. The payload wrapper validates the
    shape only; it does not encrypt bytes and must not be mistaken for E2EE.
