@@ -86,6 +86,79 @@ class SupabaseRestClient(
     }
   }
 
+  suspend fun uploadEncryptedStorageObject(
+    objectPath: String,
+    encryptedBytes: ByteArray,
+    storageContentType: String = "text/plain"
+  ) {
+    require(isSafeConversationObjectPath(objectPath)) { "Invalid encrypted attachment path." }
+    require(encryptedBytes.isNotEmpty()) { "Encrypted attachment is empty." }
+    val token = sessionProvider.currentSession()?.accessToken
+      ?: throw IllegalStateException("A signed-in 6PIN session is required for Storage.")
+
+    val url = configuration.baseUrl.newBuilder()
+      .addPathSegments("storage/v1/object/6pin-media")
+      .addPathSegments(objectPath)
+      .build()
+    val request = Request.Builder()
+      .url(url)
+      .header("apikey", configuration.publishableKey)
+      .header("Authorization", "Bearer $token")
+      .header("Content-Type", storageContentType)
+      .header("x-upsert", "false")
+      .post(encryptedBytes.toRequestBody(storageContentType.toMediaType()))
+      .build()
+
+    withContext(Dispatchers.IO) {
+      httpClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          throw SupabaseApiException(response.code, "Encrypted attachment upload failed (HTTP ${response.code}).")
+        }
+      }
+    }
+  }
+
+  suspend fun downloadEncryptedStorageObject(objectPath: String): ByteArray {
+    require(isSafeConversationObjectPath(objectPath)) { "Invalid encrypted attachment path." }
+    val token = sessionProvider.currentSession()?.accessToken
+      ?: throw IllegalStateException("A signed-in 6PIN session is required for Storage.")
+
+    val url = configuration.baseUrl.newBuilder()
+      .addPathSegments("storage/v1/object/authenticated/6pin-media")
+      .addPathSegments(objectPath)
+      .build()
+    val request = Request.Builder()
+      .url(url)
+      .header("apikey", configuration.publishableKey)
+      .header("Authorization", "Bearer $token")
+      .get()
+      .build()
+
+    return withContext(Dispatchers.IO) {
+      httpClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          throw SupabaseApiException(response.code, "Encrypted attachment download failed (HTTP ${response.code}).")
+        }
+        response.body?.bytes()
+          ?: throw IOException("Supabase returned an empty attachment response.")
+      }
+    }
+  }
+
+  suspend fun deleteEncryptedStorageObject(objectPath: String) {
+    require(isSafeConversationObjectPath(objectPath)) { "Invalid encrypted attachment path." }
+    val payload = JSONObject().put("prefixes", org.json.JSONArray().put(objectPath))
+    request(
+      method = "DELETE",
+      path = "storage/v1/object/6pin-media",
+      body = payload.toString()
+    )
+  }
+
+  private fun isSafeConversationObjectPath(value: String): Boolean {
+    return Regex("^[0-9a-fA-F-]{36}/[0-9a-fA-F-]{36}\\.enc$").matches(value)
+  }
+
   private companion object {
     val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     val METHODS_REQUIRING_BODY = setOf("POST", "PUT", "PATCH")
