@@ -1,0 +1,251 @@
+package org.thoughtcrime.securesms.supabase
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+enum class SupabaseConversationKind(val wireValue: String) {
+  DIRECT("direct"),
+  GROUP("group")
+}
+
+/**
+ * The networking layer accepts encoded ciphertext only. The caller must produce
+ * this value from the app's libsignal session; this type does not encrypt data.
+ */
+data class SupabaseEncryptedTextPayload(
+  val encodedCiphertext: String,
+  val encryptionVersion: Int
+) {
+  init {
+    require(encodedCiphertext.isNotBlank()) { "Ciphertext is required; plaintext messages are not accepted." }
+    require(encryptionVersion > 0) { "Encryption version must be positive." }
+  }
+}
+
+/**
+ * RLS-scoped repository for the 6PIN conversation schema.
+ *
+ * Reads never select the legacy plaintext message body. New text messages are
+ * always written with body = null and a positive encryption version.
+ */
+class SupabaseChatRepository(
+  private val restClient: SupabaseRestClient,
+  private val sessionProvider: SupabaseSessionProvider
+) {
+  suspend fun loadMyProfile(): JSONObject? {
+    val userId = requireUserId()
+    val rows = JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/profiles",
+        queryParameters = mapOf(
+          "id" to "eq.$userId",
+          "select" to "id,username,display_name,avatar_path,bio,created_at,updated_at,last_seen_at"
+        )
+      )
+    )
+    return rows.optJSONObject(0)
+  }
+
+  suspend fun upsertMyProfile(
+    displayName: String,
+    username: String? = null,
+    bio: String = ""
+  ): JSONObject? {
+    require(displayName.length <= 80) { "Display name is too long." }
+    require(bio.length <= 500) { "Profile bio is too long." }
+
+    val payload = JSONObject()
+      .put("id", requireUserId())
+      .put("display_name", displayName)
+      .put("bio", bio)
+
+    if (username != null) payload.put("username", username)
+
+    val rows = JSONArray(
+      restClient.request(
+        method = "POST",
+        path = "rest/v1/profiles",
+        queryParameters = mapOf("on_conflict" to "id"),
+        body = payload.toString(),
+        headers = mapOf("Prefer" to "resolution=merge-duplicates,return=representation")
+      )
+    )
+    return rows.optJSONObject(0)
+  }
+
+  suspend fun listMyConversations(limit: Int = 100): JSONArray {
+    require(limit in 1..500) { "Conversation limit must be between 1 and 500." }
+
+    return JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/conversation_members",
+        queryParameters = mapOf(
+          "user_id" to "eq.\${requireUserId()}",
+          "select" to "conversation_id,member_role,joined_at,conversations(id,kind,title,description,avatar_path,created_at,updated_at,last_message_at)",
+          "order" to "joined_at.desc",
+          "limit" to limit.toString()
+        )
+      )
+    )
+  }
+
+  suspend fun listMessages(
+    conversationId: String,
+    limit: Int = 100
+  ): JSONArray {
+    require(conversationId.isNotBlank()) { "Conversation ID is required." }
+    require(limit in 1..500) { "Message limit must be between 1 and 500." }
+
+    return JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/messages",
+        queryParameters = mapOf(
+          "conversation_id" to "eq.$conversationId",
+          "select" to "id,conversation_id,sender_id,message_type,ciphertext,encryption_version,reply_to_id,forwarded_from_id,created_at,edited_at,deleted_at,client_message_id",
+          "order" to "created_at.asc",
+          "limit" to limit.toString()
+        )
+      )
+    )
+  }
+
+  suspend fun createConversation(
+    kind: SupabaseConversationKind,
+    otherMemberIds: List<String>,
+    title: String? = null
+  ): String {
+    val currentUserId = requireUserId()
+    val otherMembers = otherMemberIds
+      .filter { it.isNotBlank() && it != currentUserId }
+      .distinct()
+
+    when (kind) {
+      SupabaseConversationKind.DIRECT -> require(otherMembers.size == 1) {
+        "A direct conversation must contain exactly one other user."
+      }
+      SupabaseConversationKind.GROUP -> {
+        require(otherMembers.isNotEmpty()) { "A group needs at least one other member." }
+        require(!title.isNullOrBlank() && title.length <= 80) {
+          "A group title between 1 and 80 characters is required."
+        }
+      }
+    }
+
+    val conversationPayload = JSONObject()
+      .put("kind", kind.wireValue)
+      .put("created_by", currentUserId)
+      .put("title", title ?: JSONObject.NULL)
+
+    val createdRows = JSONArray(
+      restClient.request(
+        method = "POST",
+        path = "rest/v1/conversations",
+        body = conversationPayload.toString(),
+        headers = mapOf("Prefer" to "return=representation")
+      )
+    )
+
+    val conversationId = createdRows.optJSONObject(0)?.optString("id")
+      ?.takeIf { it.isNotBlank() }
+      ?: throw IllegalStateException("Supabase did not return the created conversation ID.")
+
+    val membershipRows = JSONArray()
+    membershipRows.put(
+      JSONObject()
+        .put("conversation_id", conversationId)
+        .put("user_id", currentUserId)
+        .put("member_role", "owner")
+    )
+    otherMembers.forEach { memberId ->
+      membershipRows.put(
+        JSONObject()
+          .put("conversation_id", conversationId)
+          .put("user_id", memberId)
+          .put("member_role", "member")
+      )
+    }
+
+    try {
+      restClient.request(
+        method = "POST",
+        path = "rest/v1/conversation_members",
+        body = membershipRows.toString(),
+        headers = mapOf("Prefer" to "return=minimal")
+      )
+    } catch (error: Exception) {
+      // Best-effort rollback so a failed membership insert does not leave an empty chat.
+      runCatching {
+        restClient.request(
+          method = "DELETE",
+          path = "rest/v1/conversations",
+          queryParameters = mapOf("id" to "eq.$conversationId")
+        )
+      }
+      throw error
+    }
+
+    return conversationId
+  }
+
+  suspend fun sendEncryptedTextMessage(
+    conversationId: String,
+    payload: SupabaseEncryptedTextPayload,
+    replyToMessageId: String? = null,
+    clientMessageId: String = UUID.randomUUID().toString()
+  ): JSONObject {
+    require(conversationId.isNotBlank()) { "Conversation ID is required." }
+    require(clientMessageId.isNotBlank()) { "Client message ID is required." }
+
+    val message = JSONObject()
+      .put("conversation_id", conversationId)
+      .put("sender_id", requireUserId())
+      .put("message_type", "text")
+      .put("body", JSONObject.NULL)
+      .put("ciphertext", payload.encodedCiphertext)
+      .put("encryption_version", payload.encryptionVersion)
+      .put("client_message_id", clientMessageId)
+
+    if (replyToMessageId != null) {
+      message.put("reply_to_id", replyToMessageId)
+    }
+
+    val rows = JSONArray(
+      restClient.request(
+        method = "POST",
+        path = "rest/v1/messages",
+        body = message.toString(),
+        headers = mapOf("Prefer" to "return=representation")
+      )
+    )
+
+    return rows.optJSONObject(0)
+      ?: throw IllegalStateException("Supabase did not return the created message.")
+  }
+
+  suspend fun registerPushDevice(fcmToken: String) {
+    require(fcmToken.isNotBlank()) { "FCM token is required." }
+
+    val payload = JSONObject()
+      .put("user_id", requireUserId())
+      .put("fcm_token", fcmToken)
+      .put("platform", "android")
+
+    restClient.request(
+      method = "POST",
+      path = "rest/v1/push_devices",
+      queryParameters = mapOf("on_conflict" to "fcm_token"),
+      body = payload.toString(),
+      headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+    )
+  }
+
+  private fun requireUserId(): String {
+    return sessionProvider.currentSession()?.userId
+      ?.takeIf { it.isNotBlank() }
+      ?: throw IllegalStateException("A signed-in 6PIN session is required.")
+  }
+}
