@@ -95,7 +95,7 @@ public class FcmReceiveService extends FirebaseMessagingService {
 
   private void showSixPinMessageNotification(@NonNull RemoteMessage remoteMessage) {
     try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      if (Build.VERSION.SDK_INT >= 26) {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager != null) {
           manager.createNotificationChannel(
@@ -153,7 +153,7 @@ public class FcmReceiveService extends FirebaseMessagingService {
 
       if (highPriority) {
         FcmFetchManager.startForegroundService(context);
-      } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      } else if (Build.VERSION.SDK_INT < 26) {
         FcmFetchManager.startBackgroundService(context);
       }
     } catch (Exception e) {
