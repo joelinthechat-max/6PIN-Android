@@ -17,6 +17,7 @@ import kotlinx.coroutines.tasks.await
 object SupabasePushRegistration {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+  @JvmStatic
   fun registerToken(context: Context, token: String) {
     if (token.isBlank()) return
     val appContext = context.applicationContext
