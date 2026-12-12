@@ -34,6 +34,15 @@ object SupabasePushRegistration {
     }
   }
 
+  suspend fun unregisterCurrentToken(context: Context) {
+    val appContext = context.applicationContext
+    val clients = SupabaseClientFactory.create(appContext) ?: return
+    val session = clients.authApi.refreshSessionIfNeeded() ?: return
+    FirebaseApp.initializeApp(appContext)
+    val token = FirebaseMessaging.getInstance().token.await()
+    clients.chatRepository.unregisterPushDevice(token)
+  }
+
   fun registerCurrentToken(context: Context) {
     val appContext = context.applicationContext
     scope.launch {
