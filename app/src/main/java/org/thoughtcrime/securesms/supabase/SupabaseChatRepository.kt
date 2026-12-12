@@ -398,6 +398,25 @@ class SupabaseChatRepository(
     )
   }
 
+  /**
+   * Requests a generic FCM notification after the encrypted message has been
+   * committed. The Edge Function validates the user and conversation membership,
+   * filters muted/blocked users and never includes message plaintext in FCM.
+   */
+  suspend fun dispatchChatNotification(conversationId: String, messageId: String): JSONObject {
+    require(conversationId.isNotBlank() && messageId.isNotBlank())
+    return JSONObject(
+      restClient.request(
+        method = "POST",
+        path = "functions/v1/send-chat-notification",
+        body = JSONObject()
+          .put("conversation_id", conversationId)
+          .put("message_id", messageId)
+          .toString()
+      )
+    )
+  }
+
   suspend fun listMessageReceipts(messageId: String): JSONArray {
     require(messageId.isNotBlank()) { "Message ID is required." }
     return JSONArray(
