@@ -258,15 +258,19 @@ class SupabaseChatRepository(
     conversationId: String,
     payload: SupabaseEncryptedTextPayload,
     replyToMessageId: String? = null,
-    clientMessageId: String = UUID.randomUUID().toString()
+    clientMessageId: String = UUID.randomUUID().toString(),
+    messageType: String = "text"
   ): JSONObject {
     require(conversationId.isNotBlank()) { "Conversation ID is required." }
     require(clientMessageId.isNotBlank()) { "Client message ID is required." }
+    require(messageType in setOf("text", "image", "video", "file", "voice")) {
+      "Unsupported encrypted message type."
+    }
 
     val message = JSONObject()
       .put("conversation_id", conversationId)
       .put("sender_id", requireUserId())
-      .put("message_type", "text")
+      .put("message_type", messageType)
       .put("body", JSONObject.NULL)
       .put("ciphertext", payload.encodedCiphertext)
       .put("encryption_version", payload.encryptionVersion)
@@ -287,6 +291,70 @@ class SupabaseChatRepository(
 
     return rows.optJSONObject(0)
       ?: throw IllegalStateException("Supabase did not return the created message.")
+  }
+
+  suspend fun uploadEncryptedAttachment(objectPath: String, encryptedBytes: ByteArray) {
+    restClient.uploadEncryptedStorageObject(
+      objectPath = objectPath,
+      encryptedBytes = encryptedBytes,
+      storageContentType = "text/plain"
+    )
+  }
+
+  suspend fun downloadEncryptedAttachment(objectPath: String): ByteArray =
+    restClient.downloadEncryptedStorageObject(objectPath)
+
+  suspend fun deleteEncryptedAttachment(objectPath: String) {
+    restClient.deleteEncryptedStorageObject(objectPath)
+  }
+
+  /**
+   * The storage row intentionally contains generic metadata only. The real
+   * name, MIME type, and attachment decryption key travel inside the libsignal
+   * encrypted message envelope.
+   */
+  suspend fun createEncryptedAttachmentRecord(
+    messageId: String,
+    conversationId: String,
+    storagePath: String,
+    encryptedSizeBytes: Long
+  ): JSONObject? {
+    require(messageId.isNotBlank() && conversationId.isNotBlank())
+    require(storagePath.startsWith("$conversationId/"))
+    require(encryptedSizeBytes in 1..20_971_520)
+    val record = JSONObject()
+      .put("message_id", messageId)
+      .put("conversation_id", conversationId)
+      .put("uploader_id", requireUserId())
+      .put("storage_path", storagePath)
+      .put("file_name", "encrypted-attachment.bin")
+      .put("mime_type", "application/octet-stream")
+      .put("file_size_bytes", encryptedSizeBytes)
+
+    val rows = JSONArray(
+      restClient.request(
+        method = "POST",
+        path = "rest/v1/message_attachments",
+        body = record.toString(),
+        headers = mapOf("Prefer" to "return=representation")
+      )
+    )
+    return rows.optJSONObject(0)
+  }
+
+  suspend fun listEncryptedAttachmentRecords(messageId: String): JSONArray {
+    require(messageId.isNotBlank())
+    return JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/message_attachments",
+        queryParameters = mapOf(
+          "message_id" to "eq.$messageId",
+          "select" to "id,message_id,conversation_id,storage_path,file_name,mime_type,file_size_bytes,created_at",
+          "order" to "created_at.asc"
+        )
+      )
+    )
   }
 
   /**
