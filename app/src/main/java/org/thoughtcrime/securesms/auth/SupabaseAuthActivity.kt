@@ -1,6 +1,7 @@
 package org.thoughtcrime.securesms.auth
 
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -35,6 +36,8 @@ class SupabaseAuthActivity : AppCompatActivity() {
   private lateinit var primaryButton: Button
   private lateinit var modeButton: Button
   private lateinit var resendButton: Button
+  private lateinit var resetButton: Button
+  private var recoveryMode = false
   private var createAccountMode = false
   private var busy = false
 
@@ -52,7 +55,21 @@ class SupabaseAuthActivity : AppCompatActivity() {
       return
     }
 
-    restorePersistentSession()
+    val callbackUri = intent?.data
+    if (callbackUri != null && callbackUri.scheme == "sixpin" && callbackUri.host == "auth") {
+      handleAuthCallback(callbackUri)
+    } else {
+      restorePersistentSession()
+    }
+  }
+
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    val callbackUri = intent.data
+    if (callbackUri != null && callbackUri.scheme == "sixpin" && callbackUri.host == "auth") {
+      handleAuthCallback(callbackUri)
+    }
   }
 
   private fun buildScreen() {
@@ -113,7 +130,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
     }
     content.addView(modeButton, matchWrap(dp(8)))
 
-    val resetButton = Button(this).apply {
+    resetButton = Button(this).apply {
       text = "Forgot password?"
       setOnClickListener { requestPasswordReset() }
     }
@@ -152,7 +169,9 @@ class SupabaseAuthActivity : AppCompatActivity() {
   }
 
   private fun setCreateAccountMode(enabled: Boolean) {
+    if (recoveryMode) return
     createAccountMode = enabled
+    primaryButton.setOnClickListener { submitCredentials() }
     confirmPasswordInput.visibility = if (enabled) View.VISIBLE else View.GONE
     primaryButton.text = if (enabled) "Create account" else "Sign in"
     modeButton.text = if (enabled) "I already have an account" else "Create a new account"
@@ -160,6 +179,10 @@ class SupabaseAuthActivity : AppCompatActivity() {
   }
 
   private fun submitCredentials() {
+    if (recoveryMode) {
+      submitPasswordRecovery()
+      return
+    }
     if (busy) return
     val api = clients?.authApi ?: return
     val email = emailInput.text.toString().trim()
@@ -181,7 +204,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
     lifecycleScope.launch {
       try {
         if (createAccountMode) {
-          val result = api.signUp(email, password)
+          val result = api.signUp(email, password, redirectTo = AUTH_REDIRECT_URI)
           val session = result.session
           if (session == null) {
             showStatus("Account created. Check your email and follow the verification link, then return here to sign in.")
@@ -239,6 +262,97 @@ class SupabaseAuthActivity : AppCompatActivity() {
     }
   }
 
+  private fun handleAuthCallback(uri: Uri) {
+    val parameters = uri.fragment.orEmpty()
+      .split("&")
+      .mapNotNull { part ->
+        val pair = part.split("=", limit = 2)
+        if (pair.size == 2) Uri.decode(pair[0]) to Uri.decode(pair[1]) else null
+      }
+      .toMap()
+    val accessToken = parameters["access_token"].orEmpty()
+    val refreshToken = parameters["refresh_token"].orEmpty()
+    val type = parameters["type"].orEmpty()
+    val expiresIn = parameters["expires_in"]?.toLongOrNull() ?: 3600L
+
+    if (accessToken.isBlank() || refreshToken.isBlank() || type !in setOf("signup", "email", "recovery")) {
+      showStatus("This email link is invalid or has expired. Request a new link and try again.")
+      return
+    }
+
+    setBusy(true)
+    lifecycleScope.launch {
+      try {
+        val session = clients?.authApi?.adoptRedirectSession(accessToken, refreshToken, expiresIn)
+          ?: throw IllegalStateException("6PIN authentication is not configured.")
+        if (type == "recovery") {
+          recoveryMode = true
+          emailInput.visibility = View.GONE
+          passwordInput.hint = "New password"
+          confirmPasswordInput.visibility = View.VISIBLE
+          primaryButton.text = "Update password"
+          primaryButton.setOnClickListener { submitPasswordRecovery() }
+          modeButton.visibility = View.GONE
+          resendButton.visibility = View.GONE
+          resetButton.visibility = View.GONE
+          showStatus("Choose a new password for your 6PIN account.")
+        } else {
+          val user = clients?.authApi?.getCurrentUser(session)
+            ?: throw IllegalStateException("Could not verify the email link.")
+          if (isEmailConfirmed(user)) {
+            openMainApp()
+          } else {
+            showStatus("Email link accepted. Sign in to continue.")
+          }
+        }
+      } catch (error: Exception) {
+        showStatus(safeError(error))
+      } finally {
+        setBusy(false)
+      }
+    }
+  }
+
+  private fun submitPasswordRecovery() {
+    if (busy) return
+    val newPassword = passwordInput.text.toString()
+    val confirmation = confirmPasswordInput.text.toString()
+    if (newPassword.length < 8) {
+      showStatus("Choose a password with at least 8 characters.")
+      return
+    }
+    if (newPassword != confirmation) {
+      showStatus("The passwords do not match.")
+      return
+    }
+
+    val api = clients?.authApi ?: return
+    setBusy(true)
+    lifecycleScope.launch {
+      try {
+        api.updatePassword(newPassword)
+        api.signOutLocally()
+        recoveryMode = false
+        emailInput.visibility = View.VISIBLE
+        passwordInput.text.clear()
+        passwordInput.hint = "Password"
+        confirmPasswordInput.text.clear()
+        confirmPasswordInput.visibility = View.GONE
+        primaryButton.text = "Sign in"
+        primaryButton.setOnClickListener { submitCredentials() }
+        modeButton.visibility = View.VISIBLE
+        resetButton.visibility = View.VISIBLE
+        resendButton.visibility = View.VISIBLE
+        setCreateAccountMode(false)
+        showStatus("Password updated. Sign in with your new password.")
+      } catch (error: Exception) {
+        showStatus(safeError(error))
+      } finally {
+        setBusy(false)
+      }
+    }
+  }
+
   private fun requestPasswordReset() {
     val email = emailInput.text.toString().trim()
     if (email.isBlank()) {
@@ -246,7 +360,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
       return
     }
     performAuthRequest("Requesting password reset…") {
-      clients?.authApi?.requestPasswordReset(email)
+      clients?.authApi?.requestPasswordReset(email, redirectTo = AUTH_REDIRECT_URI)
       "If the account exists, Supabase will send password-recovery instructions to your email."
     }
   }
@@ -258,7 +372,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
       return
     }
     performAuthRequest("Sending verification email…") {
-      clients?.authApi?.resendSignupConfirmation(email)
+      clients?.authApi?.resendSignupConfirmation(email, redirectTo = AUTH_REDIRECT_URI)
       "If the account is awaiting verification, a new confirmation email has been requested."
     }
   }
@@ -309,10 +423,15 @@ class SupabaseAuthActivity : AppCompatActivity() {
     primaryButton.isEnabled = !value
     modeButton.isEnabled = !value
     resendButton.isEnabled = !value
+    resetButton.isEnabled = !value
   }
 
   private fun showStatus(message: String) {
     if (::statusText.isInitialized) statusText.text = message
+  }
+
+  private companion object {
+    const val AUTH_REDIRECT_URI = "sixpin://auth/callback"
   }
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
