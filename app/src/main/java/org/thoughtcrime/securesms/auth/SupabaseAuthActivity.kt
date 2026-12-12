@@ -14,13 +14,18 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.thoughtcrime.securesms.supabase.SupabaseApiException
 import org.thoughtcrime.securesms.supabase.SupabaseClientBundle
 import org.thoughtcrime.securesms.supabase.SupabaseClientFactory
 import org.thoughtcrime.securesms.supabase.SupabasePushRegistration
+import org.thoughtcrime.securesms.supabase.SupabaseLibsignalManager
+import org.thoughtcrime.securesms.supabase.SupabaseSignalProtocolStore
+import java.util.UUID
 
 /**
  * 6PIN's Supabase email/password entry point.
@@ -30,6 +35,11 @@ import org.thoughtcrime.securesms.supabase.SupabasePushRegistration
  */
 class SupabaseAuthActivity : AppCompatActivity() {
   private var clients: SupabaseClientBundle? = null
+  private var libsignalManager: SupabaseLibsignalManager? = null
+  private var activeComposer: EditText? = null
+  private var activeSendButton: Button? = null
+  private var deviceSetupMessage: String? = null
+  private val outgoingMessagePreviews = linkedMapOf<String, String>()
   private lateinit var emailInput: EditText
   private lateinit var passwordInput: EditText
   private lateinit var confirmPasswordInput: EditText
@@ -486,7 +496,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
     ))
 
     val securityNote = TextView(this).apply {
-      text = "Messages are fetched without requesting the legacy plaintext field. Sending and readable message content stay locked until libsignal device keys and sessions are connected."
+      text = "Messages are encrypted on this device with libsignal. Message text and attachment keys are never stored as plaintext in Supabase."
       textSize = 12f
       setTextColor(Color.rgb(100, 85, 52))
       setPadding(dp(10), dp(10), dp(10), dp(10))
@@ -687,20 +697,24 @@ class SupabaseAuthActivity : AppCompatActivity() {
       gravity = Gravity.CENTER_VERTICAL
     }
     val composer = EditText(this).apply {
-      hint = "Secure sending is locked until libsignal setup is complete"
+      hint = "Preparing encrypted conversation…"
       isEnabled = false
       setTextSize(13f)
     }
     val send = Button(this).apply {
-      text = "Locked"
+      text = "Send"
       isEnabled = false
+      setOnClickListener { sendCurrentMessage(conversationId) }
     }
+    activeComposer = composer
+    activeSendButton = send
     composerRow.addView(composer, LinearLayout.LayoutParams(0, dp(52), 1f))
     composerRow.addView(send, LinearLayout.LayoutParams(dp(92), dp(52)))
     root.addView(composerRow, matchWrap())
     setContentView(root)
 
     refreshConversationMessages(conversationId)
+    prepareConversationForSending(conversationId)
     val bundle = clients ?: return
     try {
       realtimeSubscription = bundle.realtimeClient.subscribeToConversation(
@@ -721,6 +735,85 @@ class SupabaseAuthActivity : AppCompatActivity() {
       activeConversationStatus?.text = "Connecting to live conversation updates…"
     } catch (error: Exception) {
       activeConversationStatus?.text = "Live updates unavailable. Pull Refresh from the conversation list after going back."
+    }
+  }
+
+  private fun prepareConversationForSending(conversationId: String) {
+    val manager = libsignalManager
+    val composer = activeComposer
+    val send = activeSendButton
+    val status = activeConversationStatus
+    if (manager == null || composer == null || send == null) {
+      status?.text = deviceSetupMessage ?: "This device is not registered for secure messaging."
+      return
+    }
+
+    composer.isEnabled = false
+    send.isEnabled = false
+    composer.hint = "Preparing end-to-end encryption…"
+    lifecycleScope.launch {
+      try {
+        val count = manager.prepareConversationForSending(conversationId)
+        if (activeConversationId != conversationId) return@launch
+        if (count == 0) {
+          composer.hint = "The other participant needs to register a 6PIN device first"
+          status?.text = "No active recipient device keys were found. Ask the other person to open 6PIN and complete device registration."
+        } else {
+          composer.hint = "Message (end-to-end encrypted)"
+          composer.isEnabled = true
+          send.isEnabled = true
+          status?.text = "Secure session ready for $count recipient device(s). Messages are encrypted separately for each device."
+        }
+      } catch (error: Exception) {
+        if (activeConversationId == conversationId) {
+          composer.hint = "Secure sending unavailable"
+          status?.text = "Could not establish a trusted libsignal session: ${safeError(error)}"
+        }
+      }
+    }
+  }
+
+  private fun sendCurrentMessage(conversationId: String) {
+    val bundle = clients ?: return
+    val manager = libsignalManager ?: run {
+      activeConversationStatus?.text = deviceSetupMessage ?: "This device is not registered for secure messaging."
+      return
+    }
+    val composer = activeComposer ?: return
+    val send = activeSendButton ?: return
+    val plaintext = composer.text.toString()
+    if (plaintext.isBlank()) return
+
+    send.isEnabled = false
+    composer.isEnabled = false
+    activeConversationStatus?.text = "Encrypting message for recipient devices…"
+
+    lifecycleScope.launch {
+      try {
+        val encryptedPayload = manager.encryptForConversation(conversationId, plaintext)
+        val clientMessageId = UUID.randomUUID().toString()
+        val saved = bundle.chatRepository.sendEncryptedTextMessage(
+          conversationId = conversationId,
+          payload = encryptedPayload,
+          clientMessageId = clientMessageId
+        )
+        val savedId = saved.optString("client_message_id").ifBlank { clientMessageId }
+        outgoingMessagePreviews[savedId] = plaintext
+        while (outgoingMessagePreviews.size > 100) {
+          val first = outgoingMessagePreviews.keys.firstOrNull() ?: break
+          outgoingMessagePreviews.remove(first)
+        }
+        composer.text.clear()
+        activeConversationStatus?.text = "Message encrypted and sent."
+        refreshConversationMessages(conversationId)
+      } catch (error: Exception) {
+        activeConversationStatus?.text = "Message was not sent: ${safeError(error)}"
+      } finally {
+        if (activeConversationId == conversationId) {
+          composer.isEnabled = true
+          send.isEnabled = true
+        }
+      }
     }
   }
 
