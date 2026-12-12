@@ -282,6 +282,18 @@ class SupabaseChatRepository(
     )
   }
 
+  suspend fun unregisterPushDevice(fcmToken: String) {
+    require(fcmToken.isNotBlank()) { "FCM token is required." }
+    restClient.request(
+      method = "DELETE",
+      path = "rest/v1/push_devices",
+      queryParameters = mapOf(
+        "user_id" to "eq.${requireUserId()}",
+        "fcm_token" to "eq.$fcmToken"
+      )
+    )
+  }
+
   suspend fun registerPushDevice(fcmToken: String) {
     require(fcmToken.isNotBlank()) { "FCM token is required." }
 
