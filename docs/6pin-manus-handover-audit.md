@@ -1,4 +1,4 @@
-# 6PIN Android — Manus Handover Audit
+# 6PIN Android — Manus Handover and Continuation Audit
 
 Audit date: 2026-12-12
 
@@ -6,69 +6,89 @@ Audit date: 2026-12-12
 
 - Repository: `joelinthechat-max/6PIN-Android`
 - Default branch: `main`
-- Working branch created for the next work: `work/6pin-milestone-2-rebrand`
-- Original Signal-Android source tree and upstream history are present.
-- The most recent baseline commit is `94ec2db8fc8ecf5ad4dbe6dcc6572b9a2d7410f6`.
+- Active work branch: `work/6pin-milestone-2-rebrand`
+- Pull request: #1, draft, targeting `main`
+- The original Signal-Android source tree and upstream history remain intact.
+- No changes in this work have been merged into `main`.
 
 ## Milestone 1 — Foundation and build verification
 
-The baseline report is at `docs/6pin-milestone-1-baseline.md`.
+The original report is `docs/6pin-milestone-1-baseline.md`.
 
-Recorded findings:
+Recorded baseline:
 - Gradle wrapper 9.6.0; Android Gradle Plugin 9.4.0; Kotlin 2.2.20.
 - Java/JVM target 21; compile SDK 37; target SDK 36; min SDK 23; Build Tools 36.0.0.
-- The original Play Prod Debug APKs were generated in Manus's build environment.
-- Unit tests did not pass: 6,083 discovered; 3,281 failed; 0 errors; 37 skipped.
-- The reported failure was missing ARM64 Conscrypt JNI library during Robolectric initialization.
-- No GitHub Actions workflow runs were found during this audit.
+- The original Play Prod Debug APK variants were reported packaged successfully by the prior Manus build.
+- Unit tests did not pass in that environment: 6,083 discovered; 3,281 failed; 0 errors; 37 skipped.
+- The reported common failure was missing ARM64 Conscrypt JNI during Robolectric initialization.
 
-Status: PARTIAL. APK packaging is reported successful, but unit-test verification is blocked and needs a repeatable CI/build run.
+Continuation:
+- Added `.github/workflows/android-ci.yml` to build `:Signal-Android:assemblePlayProdDebug` and run `:Signal-Android:testPlayProdDebugUnitTest` on an Ubuntu x86-64 GitHub runner.
+- The first workflow run was observed as queued at audit time. Its result has not yet been verified.
+
+Status: PARTIAL. Prior packaging is a recorded Manus result, not a fresh local rebuild. The newly added CI run must complete successfully before the build/test baseline can be called verified.
 
 ## Milestone 2 — Rebranding
 
-A separate branch was created to avoid modifying `main`.
+Changes on `work/6pin-milestone-2-rebrand`:
+- Default app display name is now 6PIN.
+- Generated APK archive base name is now 6PIN.
+- Replaced the adaptive launcher background, foreground and monochrome vector assets with a 6PIN chat-mark.
+- Added a vector launcher fallback for Android versions below API 26.
+- Added the Android build/unit-test workflow described above.
 
-Changes made on `work/6pin-milestone-2-rebrand`:
-- Application display name changed from Signal to 6PIN in the default string resource.
-- Generated APK archive base name changed from Signal to 6PIN.
+Still outstanding:
+- Explicit application ID migration. The Android namespace remains `org.thoughtcrime.securesms`; the Gradle file does not currently declare a separate 6PIN application ID.
+- Full user-facing Signal wording, links, domains, service URLs and branding audit.
+- Review/removal of Signal-only service integrations and calling-related product paths from the initial 6PIN release, without deleting libsignal cryptography.
+- Full build and UI/device regression verification.
+- Confirm package ID, signing setup and Firebase/FCM registration details before publishing under a new Android identity.
 
-Not yet completed:
-- Launcher icon and adaptive/monochrome icon assets.
-- Application ID/package migration.
-- User-facing Signal branding and URL audit.
-- Build and UI regression verification.
+Package migration must not be done with a blind global replacement. Java/Kotlin source namespaces, Android application ID, authorities, permissions, deep links, test runner, Firebase config, build variants and generated `BuildConfig`/resource references are separate concerns.
 
-Important package note:
-- Current Android namespace is `org.thoughtcrime.securesms`.
-- Package identity must not be changed with a blind global replace. The manifest, component references, test runner, Firebase configuration, generated BuildConfig/R classes, and app links need a coordinated migration plan.
+Status: IN PROGRESS. Changes remain on the draft PR branch and have not been merged.
 
-Status: IN PROGRESS. The two changes above are isolated on the working branch and have not been merged to `main`.
+## Milestone 3 — Supabase backend
 
-## Milestone 3 — Supabase
-
-The connected Supabase organization contains a project named `6PIN`:
+Existing project:
+- Name: `6PIN`
 - Project ref: `ncrzeuzeqihxerzggkpa`
 - Region: `eu-west-1`
-- Status: INACTIVE
+- PostgreSQL: 17.11
 
-The project API reports two deployed Edge Functions:
-- `news-feed` (version 4)
-- `send-chat-notification` (version 5)
+Restoration:
+- The user explicitly approved restoring this existing project.
+- The restore request was accepted by Supabase.
+- The latest project status observed during this audit was `COMING_UP`, not `ACTIVE_HEALTHY`.
+- Database table inspection and extension listing still fail with a database-not-accessible response.
+- Supabase migration listing returned an empty array; because the database is still coming up, this must be rechecked once it becomes healthy.
 
-The database table and migration listing calls failed because the database is not currently accessible while the project is inactive. Therefore, the existing schema, RLS policies, and migrations have not been verified. The two functions have not been assumed to be 6PIN messaging functions and have not been modified.
+Existing deployed Edge Functions, inspected but not changed:
+- `send-chat-notification`, version 5: authenticates the caller, checks that the caller belongs to the conversation and sent the specified message, filters recipients using mute/block records, and sends a generic push notification without plaintext message content. It depends on existing chat-related tables including `conversation_members`, `messages`, `profiles`, `user_blocks`, `push_devices` and `notification_deliveries`. Their presence, columns and RLS remain unverified while the database is unavailable.
+- `news-feed`, version 4: a separate news-fetch/cache function that depends on `news_categories` and `news_articles`. It is not the core messaging backend.
 
-No Supabase project was restored, no schema was changed, and no resources were overwritten during this audit.
+No database schema, storage bucket, RLS policy, or Edge Function has been modified during this continuation. The existing functions are being preserved until their dependencies can be inspected.
 
-Status: BLOCKED pending safe access to the existing project and inspection of its current resources.
+## Security and architecture notes
 
-## Next actions
+- Keep Signal/libsignal end-to-end encryption on the Android clients. Store ciphertext and public key material only; never upload message plaintext or client private keys.
+- Supabase service-role credentials must remain in server-side Edge Function secrets, never in the Android APK or repository.
+- Exposed database tables need explicit least-privilege grants and Row Level Security policies.
+- The app build script currently contains a Google Maps client key. Verify it is restricted to the appropriate Android package/signing certificate before any public release; do not treat an Android client key as a server secret.
+- Preserve applicable upstream AGPL-3.0 notices and copyright attributions.
 
-1. Re-run baseline build and unit tests in a reproducible environment or CI.
-2. Complete icon assets and visible branding on the working branch.
-3. Plan the package/application ID migration and validate dependent configuration before changing it.
-4. Restore/access the existing Supabase 6PIN project only after confirming the plan/cost implications.
-5. Inspect existing migrations, tables, RLS, buckets, and Edge Function source before designing or applying any new backend changes.
+## Next verified steps
 
-## Safety of changes
+1. Wait for the accepted Supabase restore to reach `ACTIVE_HEALTHY`, then inspect tables, columns, RLS, storage buckets, migrations, extensions and existing function dependencies.
+2. Reconcile the actual existing schema with the current `send-chat-notification` function before adding or altering any chat tables.
+3. Add only missing schema/policies/functions, verify them with SQL and Supabase security/performance issues, then commit matching migration files to this repository.
+4. Check the GitHub Actions run and fix any build/test failures found.
+5. Complete the coordinated app identity and visible-brand audit on this branch.
+6. Keep the PR draft until build, backend and product-scope checks pass.
 
-No secrets were added to the repository. No existing Supabase resources were modified. The original upstream source and license notices were retained.
+## Change safety
+
+- No credentials or service-role keys were added to the repository.
+- No Supabase schema or function was changed.
+- No commit was made directly to `main`.
+- Original upstream source, cryptographic library integration and license notices were preserved.
