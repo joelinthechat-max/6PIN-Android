@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import androidx.appcompat.app.AlertDialog
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -14,8 +15,8 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
-import org.thoughtcrime.securesms.MainActivity
 import org.thoughtcrime.securesms.supabase.SupabaseApiException
 import org.thoughtcrime.securesms.supabase.SupabaseClientBundle
 import org.thoughtcrime.securesms.supabase.SupabaseClientFactory
@@ -40,6 +41,12 @@ class SupabaseAuthActivity : AppCompatActivity() {
   private var recoveryMode = false
   private var createAccountMode = false
   private var busy = false
+  private var activeConversationId: String? = null
+  private var realtimeSubscription: org.thoughtcrime.securesms.supabase.SupabaseRealtimeSubscription? = null
+  private var chatListContainer: LinearLayout? = null
+  private var chatHomeStatus: TextView? = null
+  private var activeMessageContainer: LinearLayout? = null
+  private var activeConversationStatus: TextView? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -410,12 +417,425 @@ class SupabaseAuthActivity : AppCompatActivity() {
     }
   }
 
+
+  private fun showChatHome() {
+    realtimeSubscription?.close()
+    realtimeSubscription = null
+    activeConversationId = null
+
+    val root = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(dp(20), dp(28), dp(20), dp(18))
+      setBackgroundColor(Color.rgb(248, 249, 252))
+    }
+    val header = TextView(this).apply {
+      text = "6PIN"
+      textSize = 30f
+      setTextColor(Color.rgb(24, 38, 65))
+      gravity = Gravity.CENTER_VERTICAL
+      letterSpacing = 0.08f
+    }
+    root.addView(header, matchWrap())
+
+    val subtitle = TextView(this).apply {
+      text = "Private conversations"
+      textSize = 14f
+      setTextColor(Color.rgb(92, 102, 120))
+      setPadding(0, dp(4), 0, dp(12))
+    }
+    root.addView(subtitle, matchWrap())
+
+    val actions = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+    }
+    val newChat = Button(this).apply {
+      text = "New chat"
+      setOnClickListener { promptForNewChat() }
+    }
+    val refresh = Button(this).apply {
+      text = "Refresh"
+      setOnClickListener { refreshConversations() }
+    }
+    val signOut = Button(this).apply {
+      text = "Sign out"
+      setOnClickListener { signOutSixPin() }
+    }
+    actions.addView(newChat, LinearLayout.LayoutParams(0, dp(48), 1f))
+    actions.addView(refresh, LinearLayout.LayoutParams(0, dp(48), 1f))
+    actions.addView(signOut, LinearLayout.LayoutParams(0, dp(48), 1f))
+    root.addView(actions, matchWrap())
+
+    chatHomeStatus = TextView(this).apply {
+      text = "Loading your conversations…"
+      textSize = 13f
+      setTextColor(Color.rgb(92, 102, 120))
+      setPadding(0, dp(12), 0, dp(8))
+    }
+    root.addView(chatHomeStatus, matchWrap())
+
+    val scroll = ScrollView(this).apply {
+      isFillViewport = true
+    }
+    chatListContainer = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+    }
+    scroll.addView(chatListContainer)
+    root.addView(scroll, LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+    ))
+
+    val securityNote = TextView(this).apply {
+      text = "Messages are fetched without requesting the legacy plaintext field. Sending and readable message content stay locked until libsignal device keys and sessions are connected."
+      textSize = 12f
+      setTextColor(Color.rgb(100, 85, 52))
+      setPadding(dp(10), dp(10), dp(10), dp(10))
+      setBackgroundColor(Color.rgb(255, 246, 220))
+    }
+    root.addView(securityNote, matchWrap(dp(12)))
+    setContentView(root)
+    refreshConversations()
+  }
+
+  private fun refreshConversations() {
+    val bundle = clients ?: return
+    val list = chatListContainer ?: return
+    val status = chatHomeStatus ?: return
+    status.text = "Loading your conversations…"
+    list.removeAllViews()
+
+    lifecycleScope.launch {
+      try {
+        bundle.authApi.refreshSessionIfNeeded()
+          ?: throw IllegalStateException("Your 6PIN session has expired. Please sign in again.")
+        val conversations = bundle.chatRepository.listMyConversations()
+        if (conversations.length() == 0) {
+          status.text = "No conversations yet. Start a new chat to connect with another 6PIN user."
+          return@launch
+        }
+
+        val myUserId = bundle.chatRepository.currentUserId()
+        for (index in 0 until conversations.length()) {
+          val membership = conversations.optJSONObject(index) ?: continue
+          val conversationId = membership.optString("conversation_id")
+          if (conversationId.isBlank()) continue
+          val conversation = membership.optJSONObject("conversations")
+          val storedTitle = conversation?.optString("title")
+            ?.takeIf { !it.isNullOrBlank() && it != "null" }
+          val title = storedTitle ?: resolveConversationTitle(bundle, conversationId, myUserId)
+          val row = Button(this@SupabaseAuthActivity).apply {
+            text = title
+            textSize = 15f
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { showConversation(conversationId, title) }
+          }
+          list.addView(row, matchWrap(dp(6)))
+        }
+        status.text = "${conversations.length()} conversation(s)"
+      } catch (error: Exception) {
+        status.text = safeError(error)
+      }
+    }
+  }
+
+  private suspend fun resolveConversationTitle(
+    bundle: SupabaseClientBundle,
+    conversationId: String,
+    myUserId: String
+  ): String {
+    return try {
+      val members = bundle.chatRepository.listConversationMembers(conversationId)
+      for (index in 0 until members.length()) {
+        val member = members.optJSONObject(index) ?: continue
+        val memberId = member.optString("user_id")
+        if (memberId.isBlank() || memberId == myUserId) continue
+        val profile = bundle.chatRepository.loadProfile(memberId)
+        val displayName = profile?.optString("display_name")
+          ?.takeIf { !it.isNullOrBlank() && it != "null" }
+        val username = profile?.optString("username")
+          ?.takeIf { !it.isNullOrBlank() && it != "null" }
+        if (displayName != null && username != null) return "$displayName (@$username)"
+        if (displayName != null) return displayName
+        if (username != null) return "@$username"
+      }
+      "Private conversation ${conversationId.take(8)}"
+    } catch (_: Exception) {
+      "Private conversation ${conversationId.take(8)}"
+    }
+  }
+
+  private fun promptForNewChat() {
+    val entry = EditText(this).apply {
+      hint = "6PIN username or display name"
+      singleLine = true
+      setPadding(dp(12), dp(8), dp(12), dp(8))
+    }
+    AlertDialog.Builder(this)
+      .setTitle("Find a 6PIN user")
+      .setMessage("Search profiles that have enabled discoverability.")
+      .setView(entry)
+      .setNegativeButton("Cancel", null)
+      .setPositiveButton("Search") { _, _ ->
+        val query = entry.text.toString().trim()
+        searchForChatPartner(query)
+      }
+      .show()
+  }
+
+  private fun searchForChatPartner(query: String) {
+    val bundle = clients ?: return
+    if (query.length < 3) {
+      chatHomeStatus?.text = "Enter at least 3 characters to search."
+      return
+    }
+    chatHomeStatus?.text = "Searching 6PIN profiles…"
+    lifecycleScope.launch {
+      try {
+        val results = bundle.chatRepository.searchProfiles(query)
+        val currentUserId = bundle.chatRepository.currentUserId()
+        val choices = ArrayList<JSONObject>()
+        for (index in 0 until results.length()) {
+          val profile = results.optJSONObject(index) ?: continue
+          if (profile.optString("id") != currentUserId) choices.add(profile)
+        }
+        if (choices.isEmpty()) {
+          chatHomeStatus?.text = "No discoverable 6PIN profiles matched that search."
+          return@launch
+        }
+        val labels = choices.map { profile ->
+          val name = profile.optString("display_name").ifBlank { "6PIN user" }
+          val username = profile.optString("username")
+          if (username.isBlank() || username == "null") name else "$name (@$username)"
+        }.toTypedArray()
+        AlertDialog.Builder(this@SupabaseAuthActivity)
+          .setTitle("Choose a person")
+          .setItems(labels) { _, selected ->
+            val selectedProfile = choices[selected]
+            val userId = selectedProfile.optString("id")
+            lifecycleScope.launch {
+              try {
+                val conversationId = bundle.chatRepository.createConversation(
+                  org.thoughtcrime.securesms.supabase.SupabaseConversationKind.DIRECT,
+                  listOf(userId)
+                )
+                showConversation(conversationId, labels[selected])
+              } catch (error: Exception) {
+                chatHomeStatus?.text = safeError(error)
+              }
+            }
+          }
+          .setNegativeButton("Cancel", null)
+          .show()
+        chatHomeStatus?.text = "Choose a profile to start a conversation."
+      } catch (error: Exception) {
+        chatHomeStatus?.text = safeError(error)
+      }
+    }
+  }
+
+  private fun showConversation(conversationId: String, title: String) {
+    realtimeSubscription?.close()
+    realtimeSubscription = null
+    activeConversationId = conversationId
+
+    val root = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(dp(14), dp(24), dp(14), dp(14))
+      setBackgroundColor(Color.rgb(248, 249, 252))
+    }
+    val header = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+    }
+    val back = Button(this).apply {
+      text = "Back"
+      setOnClickListener { showChatHome() }
+    }
+    val titleView = TextView(this).apply {
+      text = title
+      textSize = 18f
+      setTextColor(Color.rgb(24, 38, 65))
+      setPadding(dp(8), 0, 0, 0)
+    }
+    header.addView(back, LinearLayout.LayoutParams(dp(80), dp(48)))
+    header.addView(titleView, LinearLayout.LayoutParams(0, dp(48), 1f))
+    root.addView(header, matchWrap())
+
+    activeConversationStatus = TextView(this).apply {
+      text = "Loading encrypted messages…"
+      textSize = 12f
+      setTextColor(Color.rgb(92, 102, 120))
+      setPadding(dp(4), dp(6), dp(4), dp(6))
+    }
+    root.addView(activeConversationStatus, matchWrap())
+
+    val scroll = ScrollView(this).apply {
+      isFillViewport = true
+    }
+    activeMessageContainer = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(0, dp(8), 0, dp(8))
+    }
+    scroll.addView(activeMessageContainer)
+    root.addView(scroll, LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+    ))
+
+    val composerRow = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+    }
+    val composer = EditText(this).apply {
+      hint = "Secure sending is locked until libsignal setup is complete"
+      isEnabled = false
+      setTextSize(13f)
+    }
+    val send = Button(this).apply {
+      text = "Locked"
+      isEnabled = false
+    }
+    composerRow.addView(composer, LinearLayout.LayoutParams(0, dp(52), 1f))
+    composerRow.addView(send, LinearLayout.LayoutParams(dp(92), dp(52)))
+    root.addView(composerRow, matchWrap())
+    setContentView(root)
+
+    refreshConversationMessages(conversationId)
+    val bundle = clients ?: return
+    try {
+      realtimeSubscription = bundle.realtimeClient.subscribeToConversation(
+        conversationId,
+        onChange = {
+          runOnUiThread {
+            if (activeConversationId == conversationId) refreshConversationMessages(conversationId)
+          }
+        },
+        onError = { message ->
+          runOnUiThread {
+            if (activeConversationId == conversationId) {
+              activeConversationStatus?.text = message
+            }
+          }
+        }
+      )
+      activeConversationStatus?.text = "Connecting to live conversation updates…"
+    } catch (error: Exception) {
+      activeConversationStatus?.text = "Live updates unavailable. Pull Refresh from the conversation list after going back."
+    }
+  }
+
+  private fun refreshConversationMessages(conversationId: String) {
+    val bundle = clients ?: return
+    val container = activeMessageContainer ?: return
+    val status = activeConversationStatus ?: return
+    lifecycleScope.launch {
+      try {
+        val rows = bundle.chatRepository.listMessages(conversationId)
+        if (activeConversationId != conversationId) return@launch
+        val myUserId = bundle.chatRepository.currentUserId()
+        container.removeAllViews()
+        for (index in 0 until rows.length()) {
+          val message = rows.optJSONObject(index) ?: continue
+          val messageId = message.optString("id")
+          val senderId = message.optString("sender_id")
+          val isOutgoing = senderId == myUserId
+          if (!isOutgoing && messageId.isNotBlank() && message.optString("deleted_at") == "null") {
+            runCatching { bundle.chatRepository.markMessageDelivered(messageId) }
+            runCatching { bundle.chatRepository.markMessageRead(messageId) }
+          }
+
+          val deleted = !message.isNull("deleted_at") && message.optString("deleted_at") != "null"
+          val hasCiphertext = !message.optString("ciphertext").isNullOrBlank() &&
+            message.optString("ciphertext") != "null"
+          val bodyText = when {
+            deleted -> "Message deleted"
+            hasCiphertext -> "🔒 Encrypted message. This device has not established a libsignal session, so the content cannot be displayed."
+            else -> "Older message content is unavailable in the secure chat view."
+          }
+          val bubble = TextView(this@SupabaseAuthActivity).apply {
+            text = bodyText
+            textSize = 14f
+            setTextColor(Color.rgb(35, 45, 62))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setBackgroundColor(if (isOutgoing) Color.rgb(224, 235, 255) else Color.rgb(235, 238, 243))
+          }
+          container.addView(bubble, matchWrap(dp(7)))
+
+          if (isOutgoing && messageId.isNotBlank()) {
+            val receiptLabel = runCatching {
+              val receipts = bundle.chatRepository.listMessageReceipts(messageId)
+              var wasRead = false
+              var wasDelivered = false
+              for (receiptIndex in 0 until receipts.length()) {
+                val receipt = receipts.optJSONObject(receiptIndex) ?: continue
+                if (!receipt.isNull("read_at") && receipt.optString("read_at") != "null") wasRead = true
+                if (!receipt.isNull("delivered_at") && receipt.optString("delivered_at") != "null") wasDelivered = true
+              }
+              when {
+                wasRead -> "Read"
+                wasDelivered -> "Delivered"
+                else -> "Sent"
+              }
+            }.getOrDefault("Sent")
+            val receiptView = TextView(this@SupabaseAuthActivity).apply {
+              text = receiptLabel
+              textSize = 11f
+              setTextColor(Color.rgb(92, 102, 120))
+              gravity = Gravity.END
+            }
+            container.addView(receiptView, matchWrap())
+          }
+        }
+        status.text = if (rows.length() == 0) {
+          "No messages yet. The composer will unlock after libsignal device keys and sessions are implemented."
+        } else {
+          "Loaded ${rows.length()} ciphertext record(s). Decryption and sending are safely locked pending libsignal session setup."
+        }
+      } catch (error: Exception) {
+        status.text = safeError(error)
+      }
+    }
+  }
+
+  private fun signOutSixPin() {
+    val bundle = clients
+    realtimeSubscription?.close()
+    realtimeSubscription = null
+    activeConversationId = null
+    lifecycleScope.launch {
+      try {
+        runCatching { SupabasePushRegistration.unregisterCurrentToken(this@SupabaseAuthActivity) }
+        val session = bundle?.sessionStore?.currentSession()
+        if (session != null) runCatching { bundle.authApi.signOut(session) }
+      } finally {
+        bundle?.authApi?.signOutLocally()
+        buildScreen()
+        showStatus("Signed out of 6PIN.")
+      }
+    }
+  }
+
   private fun openMainApp() {
     SupabasePushRegistration.registerCurrentToken(this)
-    startActivity(android.content.Intent(this, MainActivity::class.java).apply {
-      flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
-    })
-    finish()
+    lifecycleScope.launch {
+      val bundle = clients ?: return@launch
+      try {
+        val profile = bundle.chatRepository.loadMyProfile()
+        if (profile == null) {
+          val displayName = bundle.sessionStore.currentSession()?.email
+            ?.substringBefore("@")
+            ?.replace(Regex("[^A-Za-z0-9 ]"), " ")
+            ?.trim()
+            ?.take(80)
+            ?.ifBlank { "6PIN user" }
+            ?: "6PIN user"
+          bundle.chatRepository.upsertMyProfile(displayName = displayName)
+        }
+      } catch (_: Exception) {
+        // The conversation screen still opens; profile setup can be retried later.
+      }
+      showChatHome()
+    }
   }
 
   private fun setBusy(value: Boolean) {
