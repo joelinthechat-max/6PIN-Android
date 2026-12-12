@@ -6,7 +6,8 @@ data class SupabaseClientBundle(
   val sessionStore: AndroidKeystoreSupabaseSessionStore,
   val restClient: SupabaseRestClient,
   val authApi: SupabaseAuthApi,
-  val chatRepository: SupabaseChatRepository
+  val chatRepository: SupabaseChatRepository,
+  val realtimeClient: SupabaseRealtimeClient
 )
 
 /**
@@ -23,7 +24,8 @@ object SupabaseClientFactory {
       sessionStore = sessionStore,
       restClient = restClient,
       authApi = SupabaseAuthApi(restClient, sessionStore),
-      chatRepository = SupabaseChatRepository(restClient, sessionStore)
+      chatRepository = SupabaseChatRepository(restClient, sessionStore),
+      realtimeClient = SupabaseRealtimeClient(configuration, sessionStore)
     )
   }
 }
