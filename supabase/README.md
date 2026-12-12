@@ -2,7 +2,7 @@
 
 Project ref: `ncrzeuzeqihxerzggkpa`
 
-This directory tracks the deployed Edge Function source and the project-level function configuration. The current Android application is not yet wired to Supabase; see `docs/6pin-manus-handover-audit.md`.
+This directory tracks the deployed Edge Function source and project-level configuration. The Android app now has an initial Supabase REST/Auth repository foundation under `app/src/main/java/org/thoughtcrime/securesms/supabase/`, documented in `docs/6pin-supabase-android-integration.md`. It is not yet wired to the production chat UI, and libsignal session setup, realtime, encrypted attachments and secure session persistence remain outstanding.
 
 ## Edge Functions
 
@@ -29,7 +29,7 @@ supabase functions deploy send-chat-notification --project-ref ncrzeuzeqihxerzgg
 supabase functions deploy news-feed --project-ref ncrzeuzeqihxerzggkpa
 ```
 
-Do not run migrations from this repository yet. The five continuation migrations have been applied and verified on the live project, but generated SQL migration files have not been synchronized into this repository. Reconstruct and verify the complete migration history before using `supabase db push` or resetting any environment.
+Do not run migrations from this repository yet. The six continuation migrations have been applied and verified on the live project, but generated SQL migration files have not been synchronized into this repository. Reconstruct and verify the complete migration history before using `supabase db push` or resetting any environment.
 
 ## Live database notes
 
