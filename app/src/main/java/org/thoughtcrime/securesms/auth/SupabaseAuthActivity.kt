@@ -880,8 +880,15 @@ class SupabaseAuthActivity : AppCompatActivity() {
           val first = outgoingMessagePreviews.keys.firstOrNull() ?: break
           outgoingMessagePreviews.remove(first)
         }
+        val notification = runCatching {
+          bundle.chatRepository.dispatchChatNotification(conversationId, saved.optString("id"))
+        }.getOrNull()
         composer.text.clear()
-        activeConversationStatus?.text = "Message encrypted and sent."
+        activeConversationStatus?.text = when {
+          notification == null -> "Message encrypted and saved. Push notification dispatch could not be confirmed."
+          notification.optInt("sent", 0) > 0 -> "Message encrypted and saved. Push dispatch accepted for ${notification.optInt("sent")} recipient(s)."
+          else -> "Message encrypted and saved. No recipient device was available for push notification."
+        }
         refreshConversationMessages(conversationId)
       } catch (error: Exception) {
         activeConversationStatus?.text = "Message was not sent: ${safeError(error)}"
@@ -920,7 +927,14 @@ class SupabaseAuthActivity : AppCompatActivity() {
         bytes.fill(0)
         val clientMessageId = sent.optString("client_message_id")
         if (clientMessageId.isNotBlank()) outgoingMessagePreviews[clientMessageId] = "📎 $name"
-        activeConversationStatus?.text = "Attachment encrypted and sent."
+        val notification = runCatching {
+          bundle.chatRepository.dispatchChatNotification(conversationId, sent.optString("id"))
+        }.getOrNull()
+        activeConversationStatus?.text = if (notification == null) {
+          "Attachment encrypted and saved. Push notification dispatch could not be confirmed."
+        } else {
+          "Attachment encrypted and saved. Notification dispatch request sent."
+        }
         refreshConversationMessages(conversationId)
       } catch (error: Exception) {
         activeConversationStatus?.text = "Attachment was not sent: ${safeError(error)}"
