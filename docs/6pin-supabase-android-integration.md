@@ -26,7 +26,7 @@ to source control, or a public build artifact.
 - SupabaseRestClient adds the publishable API key and the current user's access
   token, and executes network calls off the main thread.
 - SupabaseAuthApi supports email/password sign-up, sign-in, refresh, current-user
-  lookup, and sign-out.
+  lookup, and sign-out. When given the encrypted session store, it saves and clears sessions.
 - SupabaseChatRepository reads the signed-in user's profile/conversations/messages,
   creates direct/group conversations, sends ciphertext-only text messages, and
   registers an Android FCM token.
