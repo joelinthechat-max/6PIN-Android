@@ -1,7 +1,9 @@
 package org.thoughtcrime.securesms.supabase
 
+import android.util.Base64
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
 import org.thoughtcrime.securesms.BuildConfig
 
 /**
@@ -20,12 +22,26 @@ data class SupabaseConfiguration(
       "Supabase base URL must not contain a path."
     }
     require(publishableKey.isNotBlank()) { "SUPABASE_PUBLISHABLE_KEY is not configured." }
-    require(!publishableKey.startsWith("sb_secret_")) {
-      "A Supabase secret key must never be used in the Android app."
+    require(!publishableKey.startsWith("sb_secret_") && !isLegacyPrivilegedKey(publishableKey)) {
+      "A Supabase secret/service-role key must never be used in the Android app."
     }
   }
 
   companion object {
+    private fun isLegacyPrivilegedKey(key: String): Boolean {
+      val segments = key.split('.')
+      if (segments.size != 3) return false
+
+      return runCatching {
+        val payload = Base64.decode(
+          segments[1],
+          Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        val role = JSONObject(String(payload, Charsets.UTF_8)).optString("role")
+        role == "service_role" || role == "supabase_admin"
+      }.getOrDefault(false)
+    }
+
     fun fromBuildConfig(): SupabaseConfiguration? {
       val url = BuildConfig.SUPABASE_URL.trim()
       val key = BuildConfig.SUPABASE_PUBLISHABLE_KEY.trim()
@@ -43,6 +59,11 @@ data class SupabaseConfiguration(
  */
 fun interface SupabaseSessionProvider {
   fun currentSession(): SupabaseSession?
+}
+
+interface SupabaseSessionStore : SupabaseSessionProvider {
+  fun saveSession(session: SupabaseSession)
+  fun clearSession()
 }
 
 /**
