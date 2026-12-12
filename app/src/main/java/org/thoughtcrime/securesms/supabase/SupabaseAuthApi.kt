@@ -15,7 +15,8 @@ data class SupabaseSignUpResult(
  * This class does not persist credentials or write them to logs.
  */
 class SupabaseAuthApi(
-  private val restClient: SupabaseRestClient
+  private val restClient: SupabaseRestClient,
+  private val sessionStore: SupabaseSessionStore? = null
 ) {
   suspend fun signUp(email: String, password: String): SupabaseSignUpResult {
     require(email.isNotBlank()) { "Email is required." }
@@ -37,10 +38,13 @@ class SupabaseAuthApi(
     val userId = user.optString("id")
     require(userId.isNotBlank()) { "Supabase Auth did not return a user ID." }
 
+    val session = parseSession(response)
+    session?.let { sessionStore?.saveSession(it) }
+
     return SupabaseSignUpResult(
       userId = userId,
       email = user.optString("email").takeIf { it.isNotBlank() },
-      session = parseSession(response)
+      session = session
     )
   }
 
@@ -61,8 +65,10 @@ class SupabaseAuthApi(
       )
     )
 
-    return parseSession(response)
+    val session = parseSession(response)
       ?: throw IllegalStateException("Supabase Auth returned no usable session.")
+    sessionStore?.saveSession(session)
+    return session
   }
 
   suspend fun refreshSession(refreshToken: String): SupabaseSession {
@@ -78,8 +84,10 @@ class SupabaseAuthApi(
       )
     )
 
-    return parseSession(response)
+    val session = parseSession(response)
       ?: throw IllegalStateException("Supabase Auth returned no refreshed session.")
+    sessionStore?.saveSession(session)
+    return session
   }
 
   suspend fun getCurrentUser(session: SupabaseSession): JSONObject {
@@ -100,6 +108,7 @@ class SupabaseAuthApi(
       authenticated = false,
       bearerToken = session.accessToken
     )
+    sessionStore?.clearSession()
   }
 
   private fun parseSession(response: JSONObject): SupabaseSession? {
