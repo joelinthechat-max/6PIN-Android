@@ -71,6 +71,88 @@ class SupabaseAuthApi(
     return session
   }
 
+  /**
+   * Sends Supabase's confirmation email again for an account that has not
+   * completed email verification.
+   */
+  suspend fun resendSignupConfirmation(email: String) {
+    require(email.isNotBlank()) { "Email is required." }
+    restClient.request(
+      method = "POST",
+      path = "auth/v1/resend",
+      body = JSONObject()
+        .put("type", "signup")
+        .put("email", email.trim())
+        .toString(),
+      authenticated = false
+    )
+  }
+
+  /**
+   * Requests a password-recovery email. The redirect must be allow-listed in
+   * the Supabase Auth URL configuration and handled by the Android app.
+   */
+  suspend fun requestPasswordReset(email: String, redirectTo: String? = null) {
+    require(email.isNotBlank()) { "Email is required." }
+    val query = redirectTo?.takeIf { it.isNotBlank() }
+      ?.let { mapOf("redirect_to" to it) }
+      ?: emptyMap()
+    restClient.request(
+      method = "POST",
+      path = "auth/v1/recover",
+      queryParameters = query,
+      body = JSONObject().put("email", email.trim()).toString(),
+      authenticated = false
+    )
+  }
+
+  /**
+   * Exchanges the one-time email link token for a Supabase session.
+   * Use type="email" for signup confirmation and type="recovery" for password
+   * recovery. A returned session is encrypted in the configured session store.
+   */
+  suspend fun verifyEmailLink(tokenHash: String, type: String = "email"): SupabaseSession {
+    require(tokenHash.isNotBlank()) { "Verification token is required." }
+    require(type == "email" || type == "recovery") { "Unsupported email verification type." }
+
+    val response = JSONObject(
+      restClient.request(
+        method = "POST",
+        path = "auth/v1/verify",
+        body = JSONObject()
+          .put("token_hash", tokenHash)
+          .put("type", type)
+          .toString(),
+        authenticated = false
+      )
+    )
+    val session = parseSession(response)
+      ?: throw IllegalStateException("Supabase Auth did not return a session after verification.")
+    sessionStore?.saveSession(session)
+    return session
+  }
+
+  /**
+   * Completes password recovery after the user has verified the recovery link.
+   */
+  suspend fun updatePassword(newPassword: String) {
+    require(newPassword.length >= 8) { "Password must contain at least 8 characters." }
+    val session = refreshSessionIfNeeded()
+      ?: throw IllegalStateException("A verified recovery session is required.")
+    restClient.request(
+      method = "PUT",
+      path = "auth/v1/user",
+      body = JSONObject().put("password", newPassword).toString(),
+      authenticated = false,
+      bearerToken = session.accessToken
+    )
+  }
+
+  /** Clears a locally persisted session when the user chooses sign out. */
+  fun signOutLocally() {
+    sessionStore?.clearSession()
+  }
+
   suspend fun refreshSession(refreshToken: String): SupabaseSession {
     require(refreshToken.isNotBlank()) { "Refresh token is required." }
 
