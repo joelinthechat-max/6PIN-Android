@@ -826,25 +826,53 @@ class SupabaseAuthActivity : AppCompatActivity() {
         val rows = bundle.chatRepository.listMessages(conversationId)
         if (activeConversationId != conversationId) return@launch
         val myUserId = bundle.chatRepository.currentUserId()
+        val manager = libsignalManager
         container.removeAllViews()
+
         for (index in 0 until rows.length()) {
           val message = rows.optJSONObject(index) ?: continue
           val messageId = message.optString("id")
           val senderId = message.optString("sender_id")
           val isOutgoing = senderId == myUserId
-          if (!isOutgoing && messageId.isNotBlank() && message.optString("deleted_at") == "null") {
-            runCatching { bundle.chatRepository.markMessageDelivered(messageId) }
-            runCatching { bundle.chatRepository.markMessageRead(messageId) }
+          val deleted = !message.isNull("deleted_at") && message.optString("deleted_at") != "null"
+          val encodedCiphertext = message.optString("ciphertext")
+          val hasCiphertext = encodedCiphertext.isNotBlank() && encodedCiphertext != "null"
+          val clientMessageId = message.optString("client_message_id")
+
+          var bodyText: String
+          var decryptedSuccessfully = false
+
+          when {
+            deleted -> bodyText = "Message deleted"
+            isOutgoing -> {
+              bodyText = outgoingMessagePreviews[clientMessageId]
+                ?: "You sent an end-to-end encrypted message"
+            }
+            hasCiphertext && manager != null -> {
+              try {
+                bodyText = manager.decryptForThisDevice(senderId, encodedCiphertext)
+                  ?: "🔒 This message was encrypted for another registered device."
+                decryptedSuccessfully = bodyText.isNotBlank() &&
+                  !bodyText.startsWith("🔒 This message was encrypted")
+              } catch (_: Exception) {
+                bodyText = "🔒 Unable to decrypt this message on this device. The message remains unread."
+              }
+              if (messageId.isNotBlank() && !deleted) {
+                runCatching { bundle.chatRepository.markMessageDelivered(messageId) }
+                if (decryptedSuccessfully) {
+                  runCatching { bundle.chatRepository.markMessageRead(messageId) }
+                }
+              }
+            }
+            hasCiphertext -> {
+              bodyText = "🔒 This device has not registered a libsignal identity key."
+              if (messageId.isNotBlank()) {
+                runCatching { bundle.chatRepository.markMessageDelivered(messageId) }
+              }
+            }
+            else -> bodyText = "Older message content is unavailable in the secure chat view."
           }
 
-          val deleted = !message.isNull("deleted_at") && message.optString("deleted_at") != "null"
-          val hasCiphertext = !message.optString("ciphertext").isNullOrBlank() &&
-            message.optString("ciphertext") != "null"
-          val bodyText = when {
-            deleted -> "Message deleted"
-            hasCiphertext -> "🔒 Encrypted message. This device has not established a libsignal session, so the content cannot be displayed."
-            else -> "Older message content is unavailable in the secure chat view."
-          }
           val bubble = TextView(this@SupabaseAuthActivity).apply {
             text = bodyText
             textSize = 14f
@@ -879,10 +907,10 @@ class SupabaseAuthActivity : AppCompatActivity() {
             container.addView(receiptView, matchWrap())
           }
         }
-        status.text = if (rows.length() == 0) {
-          "No messages yet. The composer will unlock after libsignal device keys and sessions are implemented."
-        } else {
-          "Loaded ${rows.length()} ciphertext record(s). Decryption and sending are safely locked pending libsignal session setup."
+
+        status.text = when {
+          rows.length() == 0 -> "No messages yet. Send a secure message when a recipient device is registered."
+          else -> "Loaded ${rows.length()} message(s). Supabase stores ciphertext only."
         }
       } catch (error: Exception) {
         status.text = safeError(error)
