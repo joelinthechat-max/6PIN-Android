@@ -35,6 +35,17 @@ val canonicalVersionName = "8.39.2"
 val currentHotfixVersion = 0
 val maxHotfixVersions = 100
 
+// Supabase's publishable key is public-client configuration, never a service-role secret.
+// Supply it at build time with -PSUPABASE_PUBLISHABLE_KEY=... or the matching environment variable.
+fun configuredBuildConfigString(name: String, defaultValue: String): String {
+  val value = providers.gradleProperty(name)
+    .orElse(providers.environmentVariable(name))
+    .orElse(defaultValue)
+    .get()
+  val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+  return "\"$escaped\""
+}
+
 // We don't want versions to ever end in 0 so that they don't conflict with nightly versions
 val possibleHotfixVersions = (0 until maxHotfixVersions).toList().filter { it % 10 != 0 }
 
@@ -268,6 +279,8 @@ android {
 
     manifestPlaceholders["mapsKey"] = "AIzaSyCSx9xea86GwDKGznCAULE9Y5a8b-TfN9U"
 
+    buildConfigField("String", "SUPABASE_URL", configuredBuildConfigString("SUPABASE_URL", "https://ncrzeuzeqihxerzggkpa.supabase.co"))
+    buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", configuredBuildConfigString("SUPABASE_PUBLISHABLE_KEY", ""))
     buildConfigField("long", "BUILD_TIMESTAMP", getLastCommitTimestamp() + "L")
     buildConfigField("String", "GIT_HASH", "\"${getGitHash()}\"")
     buildConfigField("String", "SIGNAL_URL", "\"https://chat.signal.org\"")
@@ -852,6 +865,7 @@ dependencies {
   implementation(libs.rxjava3.rxkotlin)
   implementation(libs.rxdogtag)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.square.okhttp3)
 
   implementation(project(":lib:billing"))
   implementation(project(":feature:media-send"))
