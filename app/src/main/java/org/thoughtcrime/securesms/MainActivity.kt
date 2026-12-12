@@ -120,6 +120,8 @@ import org.thoughtcrime.securesms.components.PromptBatterySaverDialogFragment
 import org.thoughtcrime.securesms.components.compose.ConnectivityWarningBottomSheet
 import org.thoughtcrime.securesms.components.compose.DeviceSpecificNotificationBottomSheet
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsActivity
+import org.thoughtcrime.securesms.auth.SupabaseAuthActivity
+import org.thoughtcrime.securesms.supabase.SupabaseClientFactory
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsActivity.Companion.manageSubscriptions
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsRepository
 import org.thoughtcrime.securesms.components.settings.app.account.signallogin.verify.SignalLoginVerifyActivity
@@ -1159,6 +1161,24 @@ class MainActivity :
     onGranted()
   }
 
+  private fun signOutFromSupabase() {
+    lifecycleScope.launch {
+      val bundle = runCatching { SupabaseClientFactory.create(this@MainActivity) }.getOrNull()
+      try {
+        val session = bundle?.sessionStore?.currentSession()
+        if (session != null) {
+          runCatching { bundle.authApi.signOut(session) }
+        }
+      } finally {
+        bundle?.authApi?.signOutLocally()
+        startActivity(Intent(this@MainActivity, SupabaseAuthActivity::class.java).apply {
+          flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        })
+        finish()
+      }
+    }
+  }
+
   inner class ToolbarCallback : MainToolbarCallback {
 
     override fun onNewGroupClick() {
@@ -1192,7 +1212,15 @@ class MainActivity :
     }
 
     override fun onSettingsClick() {
-      openSettings.launch(AppSettingsActivity.home(this@MainActivity))
+      MaterialAlertDialogBuilder(this@MainActivity)
+        .setTitle("6PIN account")
+        .setItems(arrayOf("Settings", "Sign out")) { _, selected ->
+          when (selected) {
+            0 -> openSettings.launch(AppSettingsActivity.home(this@MainActivity))
+            1 -> signOutFromSupabase()
+          }
+        }
+        .show()
     }
 
     override fun onDonateClick() {
