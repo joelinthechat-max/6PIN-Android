@@ -350,12 +350,11 @@ class SupabaseChatRepository(
    * Publishes only the public part of a device's libsignal bundle.
    * Private identity/prekey/session material never leaves the Android device.
    */
-  suspend fun registerSignalDevice(publicDeviceBundle: JSONObject) {
+  suspend fun registerSignalDevice(publicDeviceBundle: JSONObject): JSONObject {
     val required = listOf(
       "id", "user_id", "device_label", "identity_public_key", "registration_id",
-      "device_number", "signed_prekey_id", "signed_prekey_public",
-      "signed_prekey_signature", "kyber_signed_prekey_id",
-      "kyber_signed_prekey_public", "kyber_signed_prekey_signature"
+      "signed_prekey_id", "signed_prekey_public", "signed_prekey_signature",
+      "kyber_signed_prekey_id", "kyber_signed_prekey_public", "kyber_signed_prekey_signature"
     )
     required.forEach { key ->
       require(!publicDeviceBundle.isNull(key) && publicDeviceBundle.optString(key).isNotBlank()) {
@@ -366,27 +365,44 @@ class SupabaseChatRepository(
       "A device can only be registered to the signed-in 6PIN account."
     }
 
-    restClient.request(
-      method = "POST",
-      path = "rest/v1/user_devices",
-      queryParameters = mapOf("on_conflict" to "id"),
-      body = publicDeviceBundle.toString(),
-      headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+    val body = JSONObject()
+      .put("p_device_id", publicDeviceBundle.optString("id"))
+      .put("p_device_label", publicDeviceBundle.optString("device_label"))
+      .put("p_identity_public_key", publicDeviceBundle.optString("identity_public_key"))
+      .put("p_registration_id", publicDeviceBundle.optInt("registration_id"))
+      .put("p_signed_prekey_id", publicDeviceBundle.optInt("signed_prekey_id"))
+      .put("p_signed_prekey_public", publicDeviceBundle.optString("signed_prekey_public"))
+      .put("p_signed_prekey_signature", publicDeviceBundle.optString("signed_prekey_signature"))
+      .put("p_kyber_signed_prekey_id", publicDeviceBundle.optInt("kyber_signed_prekey_id"))
+      .put("p_kyber_signed_prekey_public", publicDeviceBundle.optString("kyber_signed_prekey_public"))
+      .put("p_kyber_signed_prekey_signature", publicDeviceBundle.optString("kyber_signed_prekey_signature"))
+
+    val rows = JSONArray(
+      restClient.request(
+        method = "POST",
+        path = "rest/v1/rpc/register_signal_device",
+        body = body.toString()
+      )
     )
+    return rows.optJSONObject(0)
+      ?: throw IllegalStateException("Supabase did not return the registered 6PIN device.")
   }
 
   /**
-   * Uploads one-time public prekeys without overwriting a key that was already
-   * claimed. The server-side claim RPC removes each key from the available pool.
+   * Uploads public one-time prekeys without overwriting keys already claimed.
    */
   suspend fun uploadDevicePrekeys(rows: JSONArray) {
     require(rows.length() in 1..500) { "Prekey upload batch must contain 1 to 500 rows." }
     for (index in 0 until rows.length()) {
       val row = rows.optJSONObject(index) ?: throw IllegalArgumentException("Invalid prekey row.")
+      val keyType = row.optString("key_type")
       require(row.optString("device_id").isNotBlank())
-      require(row.optString("key_type") in setOf("ec", "kyber"))
+      require(keyType == "ec" || keyType == "kyber")
       require(row.optInt("key_id", -1) >= 0)
       require(row.optString("public_key").isNotBlank())
+      if (keyType == "kyber") {
+        require(row.optString("signature").isNotBlank()) { "Kyber prekey signatures are required." }
+      }
     }
     restClient.request(
       method = "POST",
