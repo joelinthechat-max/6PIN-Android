@@ -79,7 +79,7 @@ class SupabaseRestClient(
               .firstOrNull { it.isNotBlank() }
           }.getOrNull()
           val safeDetail = detail?.take(300)?.let { ": $it" }.orEmpty()
-          throw SupabaseApiException(response.code, "Supabase request failed (HTTP \${response.code})$safeDetail")
+          throw SupabaseApiException(response.code, "Supabase request failed (HTTP ${response.code})$safeDetail")
         }
         responseText
       }
