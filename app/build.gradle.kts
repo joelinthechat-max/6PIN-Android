@@ -935,6 +935,11 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+  if (name.contains("UnitTest")) {
+    // The large app Robolectric/Compose suite exceeded Gradle's default test-worker heap in CI.
+    maxHeapSize = "4g"
+  }
+
   testLogging {
     events("failed")
     exceptionFormat = TestExceptionFormat.FULL

@@ -18,14 +18,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-ci-${{ github.ref }}
+  # Use one group for the PR head branch and its manual dispatches, avoiding duplicate Gradle builds.
+  group: android-ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   play-prod-debug:
     name: Play Prod Debug build and unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -35,7 +36,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
+
+      - name: Set up Gradle dependency cache
+        uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -51,9 +56,39 @@ jobs:
           fi
 
       - name: Build APK and run unit tests
+        timeout-minutes: 135
+        shell: bash
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :Signal-Android:assemblePlayProdDebug :Signal-Android:testPlayProdDebugUnitTest --no-daemon --no-configuration-cache --max-workers=2
+          for attempt in 1 2 3; do
+            log_file="$(mktemp)"
+            set +e
+            ./gradlew :Signal-Android:assemblePlayProdDebug :Signal-Android:testPlayProdDebugUnitTest --no-daemon --no-configuration-cache --max-workers=2 2>&1 | tee "$log_file"
+            gradle_status=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$gradle_status" -eq 0 ]; then
+              rm -f "$log_file"
+              exit 0
+            fi
+
+            if ! grep -Eiq 'HTTP 429|status code 429|Too Many Requests' "$log_file"; then
+              rm -f "$log_file"
+              exit "$gradle_status"
+            fi
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "Gradle still failed with HTTP 429 after ${attempt} attempts."
+              rm -f "$log_file"
+              exit "$gradle_status"
+            fi
+
+            delay=$((30 * (2 ** (attempt - 1))))
+            echo "Transient HTTP 429 detected; retrying the complete build/test command in ${delay}s (attempt $((attempt + 1)) of 3)."
+            rm -f "$log_file"
+            sleep "$delay"
+          done
 
       - name: Upload APKs and unit-test reports
         if: always()
@@ -64,3 +99,5 @@ jobs:
           path: |
             app/build/outputs/apk/playProd/debug/
             app/build/test-results/testPlayProdDebugUnitTest/
+            app/build/reports/tests/testPlayProdDebugUnitTest/
+            app/build/reports/problems/
