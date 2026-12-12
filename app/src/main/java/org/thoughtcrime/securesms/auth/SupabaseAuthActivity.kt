@@ -520,7 +520,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           ?: throw IllegalStateException("Your 6PIN session has expired. Please sign in again.")
         val conversations = bundle.chatRepository.listMyConversations()
         if (conversations.length() == 0) {
-          status.text = "No conversations yet. Start a new chat to connect with another 6PIN user."
+          status.text = deviceSetupMessage ?: "No conversations yet. Start a new chat to connect with another 6PIN user."
           return@launch
         }
 
@@ -542,7 +542,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           }
           list.addView(row, matchWrap(dp(6)))
         }
-        status.text = "${conversations.length()} conversation(s)"
+        status.text = deviceSetupMessage ?: "${conversations.length()} conversation(s)"
       } catch (error: Exception) {
         status.text = safeError(error)
       }
@@ -930,6 +930,11 @@ class SupabaseAuthActivity : AppCompatActivity() {
         if (session != null) runCatching { bundle.authApi.signOut(session) }
       } finally {
         bundle?.authApi?.signOutLocally()
+        libsignalManager = null
+        activeComposer = null
+        activeSendButton = null
+        outgoingMessagePreviews.clear()
+        deviceSetupMessage = null
         buildScreen()
         showStatus("Signed out of 6PIN.")
       }
@@ -953,8 +958,24 @@ class SupabaseAuthActivity : AppCompatActivity() {
           bundle.chatRepository.upsertMyProfile(displayName = displayName)
         }
       } catch (_: Exception) {
-        // The conversation screen still opens; profile setup can be retried later.
+        // Profile setup can be retried later without blocking chat access.
       }
+
+      try {
+        val session = bundle.authApi.refreshSessionIfNeeded()
+          ?: throw IllegalStateException("The signed-in 6PIN session is no longer available.")
+        val protocolStore = SupabaseSignalProtocolStore(this@SupabaseAuthActivity, session.userId)
+        val manager = SupabaseLibsignalManager(protocolStore, bundle.chatRepository)
+        withContext(Dispatchers.IO) {
+          manager.registerThisDevice("Android ${android.os.Build.MODEL}".take(80))
+        }
+        libsignalManager = manager
+        deviceSetupMessage = null
+      } catch (error: Exception) {
+        libsignalManager = null
+        deviceSetupMessage = "Secure device registration failed. You can read your chats, but sending remains disabled until device keys are registered. ${safeError(error)}"
+      }
+
       showChatHome()
     }
   }
