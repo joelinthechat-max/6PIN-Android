@@ -345,6 +345,118 @@ class SupabaseChatRepository(
     )
   }
 
+
+  /**
+   * Publishes only the public part of a device's libsignal bundle.
+   * Private identity/prekey/session material never leaves the Android device.
+   */
+  suspend fun registerSignalDevice(publicDeviceBundle: JSONObject) {
+    val required = listOf(
+      "id", "user_id", "device_label", "identity_public_key", "registration_id",
+      "device_number", "signed_prekey_id", "signed_prekey_public",
+      "signed_prekey_signature", "kyber_signed_prekey_id",
+      "kyber_signed_prekey_public", "kyber_signed_prekey_signature"
+    )
+    required.forEach { key ->
+      require(!publicDeviceBundle.isNull(key) && publicDeviceBundle.optString(key).isNotBlank()) {
+        "Missing public device field: " + key
+      }
+    }
+    require(publicDeviceBundle.optString("user_id") == requireUserId()) {
+      "A device can only be registered to the signed-in 6PIN account."
+    }
+
+    restClient.request(
+      method = "POST",
+      path = "rest/v1/user_devices",
+      queryParameters = mapOf("on_conflict" to "id"),
+      body = publicDeviceBundle.toString(),
+      headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+    )
+  }
+
+  /**
+   * Uploads one-time public prekeys without overwriting a key that was already
+   * claimed. The server-side claim RPC removes each key from the available pool.
+   */
+  suspend fun uploadDevicePrekeys(rows: JSONArray) {
+    require(rows.length() in 1..500) { "Prekey upload batch must contain 1 to 500 rows." }
+    for (index in 0 until rows.length()) {
+      val row = rows.optJSONObject(index) ?: throw IllegalArgumentException("Invalid prekey row.")
+      require(row.optString("device_id").isNotBlank())
+      require(row.optString("key_type") in setOf("ec", "kyber"))
+      require(row.optInt("key_id", -1) >= 0)
+      require(row.optString("public_key").isNotBlank())
+    }
+    restClient.request(
+      method = "POST",
+      path = "rest/v1/device_prekeys",
+      queryParameters = mapOf("on_conflict" to "device_id,key_type,key_id"),
+      body = rows.toString(),
+      headers = mapOf("Prefer" to "resolution=ignore-duplicates,return=minimal")
+    )
+  }
+
+  suspend fun listConversationDevices(conversationId: String): JSONArray {
+    val members = listConversationMembers(conversationId)
+    val userIds = linkedSetOf<String>()
+    for (index in 0 until members.length()) {
+      val id = members.optJSONObject(index)?.optString("user_id").orEmpty()
+      if (id.isNotBlank()) userIds += id
+    }
+    if (userIds.isEmpty()) return JSONArray()
+
+    val inFilter = userIds.joinToString(prefix = "(", postfix = ")")
+    return JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/user_devices",
+        queryParameters = mapOf(
+          "user_id" to "in.$inFilter",
+          "revoked_at" to "is.null",
+          "select" to "id,user_id,device_label,identity_public_key,registration_id,device_number,signed_prekey_id,signed_prekey_public,signed_prekey_signature,kyber_signed_prekey_id,kyber_signed_prekey_public,kyber_signed_prekey_signature,created_at",
+          "order" to "created_at.asc"
+        )
+      )
+    )
+  }
+
+  suspend fun claimDevicePrekey(
+    conversationId: String,
+    deviceId: String,
+    keyType: String
+  ): JSONObject? {
+    require(conversationId.isNotBlank()) { "Conversation ID is required." }
+    require(deviceId.isNotBlank()) { "Target device ID is required." }
+    require(keyType == "ec" || keyType == "kyber") { "Unsupported prekey type." }
+    val rows = JSONArray(
+      restClient.request(
+        method = "POST",
+        path = "rest/v1/rpc/claim_device_prekey",
+        body = JSONObject()
+          .put("p_conversation_id", conversationId)
+          .put("p_device_id", deviceId)
+          .put("p_key_type", keyType)
+          .toString()
+      )
+    )
+    return rows.optJSONObject(0)
+  }
+
+  suspend fun revokeSignalDevice(deviceId: String) {
+    require(deviceId.isNotBlank()) { "Device ID is required." }
+    restClient.request(
+      method = "PATCH",
+      path = "rest/v1/user_devices",
+      queryParameters = mapOf(
+        "id" to "eq.$deviceId",
+        "user_id" to "eq.${requireUserId()}"
+      ),
+      body = JSONObject().put("revoked_at", java.time.Instant.now().toString()).toString(),
+      headers = mapOf("Prefer" to "return=minimal")
+    )
+  }
+
   suspend fun unregisterPushDevice(fcmToken: String) {
     require(fcmToken.isNotBlank()) { "FCM token is required." }
     restClient.request(
