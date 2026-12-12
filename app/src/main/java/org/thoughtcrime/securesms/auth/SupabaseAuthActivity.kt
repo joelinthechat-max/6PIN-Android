@@ -310,12 +310,12 @@ class SupabaseAuthActivity : AppCompatActivity() {
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-  private fun matchWrap(topMargin: Int = 0): LinearLayout.LayoutParams {
+  private fun matchWrap(marginTopDp: Int = 0): LinearLayout.LayoutParams {
     return LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply {
-      if (topMargin > 0) topMargin = this@SupabaseAuthActivity.dp(topMargin)
+      if (marginTopDp > 0) this.topMargin = this@SupabaseAuthActivity.dp(marginTopDp)
     }
   }
 }
