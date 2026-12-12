@@ -80,6 +80,10 @@ class SupabaseSignalProtocolStore(
 
   fun deviceId(): String = readState { it.optString(KEY_DEVICE_ID) }
   fun deviceNumber(): Int = readState { it.optInt(KEY_DEVICE_NUMBER, 1) }
+  fun updateDeviceNumber(value: Int) {
+    require(value in 1..255) { "Invalid 6PIN device number." }
+    updateState { it.put(KEY_DEVICE_NUMBER, value) }
+  }
   fun registrationId(): Int = readState { it.optInt(KEY_REGISTRATION_ID, 0) }
 
   fun identityKeyPair(): IdentityKeyPair = readState {
@@ -98,7 +102,7 @@ class SupabaseSignalProtocolStore(
       if (state.optString(KEY_SIGNED_PREKEY_ID).isBlank()) {
         val id = state.optInt(KEY_NEXT_SIGNED_PREKEY_ID, 1)
         val record = PreKeyUtil.generateSignedPreKey(id, identity.privateKey)
-        putRecord(state, KEY_SIGNED_PREKEYS, id, record.serialize())
+        putSignedPreKeyRecord(state, id, record)
         state.put(KEY_SIGNED_PREKEY_ID, id)
         state.put(KEY_NEXT_SIGNED_PREKEY_ID, id + 1)
       }
@@ -176,6 +180,7 @@ class SupabaseSignalProtocolStore(
           .put("key_type", "kyber")
           .put("key_id", record.id)
           .put("public_key", encode(record.keyPair.publicKey.serialize()))
+          .put("signature", encode(record.signature))
       )
     }
     return rows
@@ -341,16 +346,41 @@ class SupabaseSignalProtocolStore(
 
   override fun loadSignedPreKey(signedPreKeyId: Int): SignedPreKeyRecord =
     readState { state ->
-      val encoded = state.optJSONObject(KEY_SIGNED_PREKEYS)?.optString(signedPreKeyId.toString()).orEmpty()
-      if (encoded.isBlank()) throw InvalidKeyIdException("Missing 6PIN signed prekey: " + signedPreKeyId)
-      SignedPreKeyRecord(decode(encoded))
+      val row = state.optJSONObject(KEY_SIGNED_PREKEYS)?.optJSONObject(signedPreKeyId.toString())
+        ?: throw InvalidKeyIdException("Missing 6PIN signed prekey: " + signedPreKeyId)
+      SignedPreKeyRecord(
+        signedPreKeyId,
+        row.optLong("timestamp"),
+        ECKeyPair(
+          ECPublicKey(decodeRequired(row, "public_key")),
+          ECPrivateKey(decodeRequired(row, "private_key"))
+        ),
+        decodeRequired(row, "signature")
+      )
     }
 
   override fun loadSignedPreKeys(): List<SignedPreKeyRecord> =
-    readSerializedRecords(KEY_SIGNED_PREKEYS) { SignedPreKeyRecord(it) }
+    readState { state ->
+      val records = state.optJSONObject(KEY_SIGNED_PREKEYS) ?: JSONObject()
+      records.keys().asSequence().mapNotNull { key ->
+        val id = key.toIntOrNull() ?: return@mapNotNull null
+        val row = records.optJSONObject(key) ?: return@mapNotNull null
+        runCatching {
+          SignedPreKeyRecord(
+            id,
+            row.optLong("timestamp"),
+            ECKeyPair(
+              ECPublicKey(decodeRequired(row, "public_key")),
+              ECPrivateKey(decodeRequired(row, "private_key"))
+            ),
+            decodeRequired(row, "signature")
+          )
+        }.getOrNull()
+      }.toList()
+    }
 
   override fun storeSignedPreKey(signedPreKeyId: Int, record: SignedPreKeyRecord) {
-    storeSerializedRecord(KEY_SIGNED_PREKEYS, signedPreKeyId, record.serialize())
+    updateState { state -> putSignedPreKeyRecord(state, signedPreKeyId, record) }
   }
 
   override fun containsSignedPreKey(signedPreKeyId: Int): Boolean =
@@ -436,7 +466,7 @@ class SupabaseSignalProtocolStore(
         row.optString("name") + ADDRESS_SEPARATOR + row.optInt("device_id")
       } }.toMutableSet()
       addresses.forEach { address ->
-        val key = encodeName(address.name) + ADDRESS_SEPARATOR + address.deviceId
+        val key = address.name + ADDRESS_SEPARATOR + address.deviceId
         if (existing.add(key)) {
           rows.put(JSONObject().put("name", address.name).put("device_id", address.deviceId))
         }
@@ -468,6 +498,19 @@ class SupabaseSignalProtocolStore(
 
   override fun setMultiDevice(isMultiDevice: Boolean) {
     updateState { it.put(KEY_MULTI_DEVICE, isMultiDevice) }
+  }
+
+  private fun putSignedPreKeyRecord(state: JSONObject, id: Int, record: SignedPreKeyRecord) {
+    val records = state.optJSONObject(KEY_SIGNED_PREKEYS) ?: JSONObject()
+    records.put(
+      id.toString(),
+      JSONObject()
+        .put("timestamp", record.timestamp)
+        .put("public_key", encode(record.keyPair.publicKey.serialize()))
+        .put("private_key", encode(record.keyPair.privateKey.serialize()))
+        .put("signature", encode(record.signature))
+    )
+    state.put(KEY_SIGNED_PREKEYS, records)
   }
 
   private fun putEcRecord(state: JSONObject, id: Int, pair: ECKeyPair) {
