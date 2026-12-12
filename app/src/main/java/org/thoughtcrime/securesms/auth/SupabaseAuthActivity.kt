@@ -879,13 +879,15 @@ class SupabaseAuthActivity : AppCompatActivity() {
         }
         val name = resolveDisplayName(uri)
         val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
-        EncryptedAttachmentService(bundle.chatRepository, manager).send(
+        val sent = EncryptedAttachmentService(bundle.chatRepository, manager).send(
           conversationId = conversationId,
           fileName = name,
           mimeType = mimeType,
           plaintext = bytes
         )
         bytes.fill(0)
+        val clientMessageId = sent.optString("client_message_id")
+        if (clientMessageId.isNotBlank()) outgoingMessagePreviews[clientMessageId] = "📎 $name"
         activeConversationStatus?.text = "Attachment encrypted and sent."
         refreshConversationMessages(conversationId)
       } catch (error: Exception) {
@@ -958,6 +960,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
 
           var bodyText: String
           var decryptedSuccessfully = false
+          var attachmentMetadata: JSONObject? = null
 
           when {
             deleted -> bodyText = "Message deleted"
@@ -967,10 +970,21 @@ class SupabaseAuthActivity : AppCompatActivity() {
             }
             hasCiphertext && manager != null -> {
               try {
-                bodyText = manager.decryptForThisDevice(senderId, encodedCiphertext)
-                  ?: "🔒 This message was encrypted for another registered device."
-                decryptedSuccessfully = bodyText.isNotBlank() &&
-                  !bodyText.startsWith("🔒 This message was encrypted")
+                val decrypted = manager.decryptForThisDevice(senderId, encodedCiphertext)
+                if (decrypted == null) {
+                  bodyText = "🔒 This message was encrypted for another registered device."
+                } else {
+                  val parsed = runCatching { JSONObject(decrypted) }.getOrNull()
+                  if (parsed?.optString("kind") == "6pin_attachment") {
+                    attachmentMetadata = parsed
+                    val name = parsed.optString("file_name").ifBlank { "attachment" }
+                    val size = parsed.optLong("plain_size", 0L)
+                    bodyText = "📎 $name (${size} bytes)"
+                  } else {
+                    bodyText = decrypted
+                  }
+                  decryptedSuccessfully = true
+                }
               } catch (_: Exception) {
                 bodyText = "🔒 Unable to decrypt this message on this device. The message remains unread."
               }
@@ -998,6 +1012,16 @@ class SupabaseAuthActivity : AppCompatActivity() {
             setBackgroundColor(if (isOutgoing) Color.rgb(224, 235, 255) else Color.rgb(235, 238, 243))
           }
           container.addView(bubble, matchWrap(dp(7)))
+
+          if (!isOutgoing && attachmentMetadata != null && hasCiphertext) {
+            val download = Button(this@SupabaseAuthActivity).apply {
+              text = "Save attachment"
+              setOnClickListener {
+                downloadAndSaveAttachment(conversationId, senderId, encodedCiphertext)
+              }
+            }
+            container.addView(download, matchWrap())
+          }
 
           if (isOutgoing && messageId.isNotBlank()) {
             val receiptLabel = runCatching {
