@@ -111,9 +111,9 @@ class SupabaseAuthApi(
    * Use type="email" for signup confirmation and type="recovery" for password
    * recovery. A returned session is encrypted in the configured session store.
    */
-  suspend fun verifyEmailLink(tokenHash: String, type: String = "email"): SupabaseSession {
+  suspend fun verifyEmailLink(tokenHash: String, type: String = "signup"): SupabaseSession {
     require(tokenHash.isNotBlank()) { "Verification token is required." }
-    require(type == "email" || type == "recovery") { "Unsupported email verification type." }
+    require(type == "signup" || type == "recovery") { "Unsupported email verification type." }
 
     val response = JSONObject(
       restClient.request(
