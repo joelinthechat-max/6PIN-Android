@@ -832,8 +832,19 @@
 
         <activity
             android:name=".auth.SupabaseAuthActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Signal.DayNight.NoActionBar" />
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Signal.DayNight.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="sixpin"
+                    android:host="auth"
+                    android:path="/callback" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".MainActivity"
