@@ -226,8 +226,13 @@ class SupabaseAuthActivity : AppCompatActivity() {
           }
           bundle.authApi.signOutLocally()
         }
+      } catch (error: SupabaseApiException) {
+        if (error.statusCode == 400 || error.statusCode == 401) {
+          bundle.authApi.signOutLocally()
+        }
+        showStatus("Could not verify the saved session. Check your connection and try again.")
       } catch (_: Exception) {
-        bundle.authApi.signOutLocally()
+        showStatus("Could not verify the saved session. Check your connection and try again.")
       } finally {
         setBusy(false)
       }
