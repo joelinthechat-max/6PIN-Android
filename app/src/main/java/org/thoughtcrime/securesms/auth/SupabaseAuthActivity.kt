@@ -6,7 +6,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -648,7 +648,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
       isSingleLine = true
       setPadding(dp(12), dp(8), dp(12), dp(8))
     }
-    AlertDialog.Builder(this)
+    MaterialAlertDialogBuilder(this)
       .setTitle("Find a 6PIN user")
       .setMessage("Search profiles that have enabled discoverability.")
       .setView(entry)
@@ -685,7 +685,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           val username = profile.optString("username")
           if (username.isBlank() || username == "null") name else "$name (@$username)"
         }.toTypedArray()
-        AlertDialog.Builder(this@SupabaseAuthActivity)
+        MaterialAlertDialogBuilder(this@SupabaseAuthActivity)
           .setTitle("Choose a person")
           .setItems(labels) { _, selected ->
             val selectedProfile = choices[selected]
