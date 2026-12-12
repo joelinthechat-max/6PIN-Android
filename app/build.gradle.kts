@@ -280,7 +280,7 @@ android {
     manifestPlaceholders["mapsKey"] = "AIzaSyCSx9xea86GwDKGznCAULE9Y5a8b-TfN9U"
 
     buildConfigField("String", "SUPABASE_URL", configuredBuildConfigString("SUPABASE_URL", "https://ncrzeuzeqihxerzggkpa.supabase.co"))
-    buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", configuredBuildConfigString("SUPABASE_PUBLISHABLE_KEY", ""))
+    buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", configuredBuildConfigString("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_hai039IqOjGrA61a78lFPw_WKCI5PdS"))
     buildConfigField("long", "BUILD_TIMESTAMP", getLastCommitTimestamp() + "L")
     buildConfigField("String", "GIT_HASH", "\"${getGitHash()}\"")
     buildConfigField("String", "SIGNAL_URL", "\"https://chat.signal.org\"")
