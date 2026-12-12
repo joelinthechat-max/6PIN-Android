@@ -83,7 +83,7 @@ class SupabaseChatRepository(
         method = "GET",
         path = "rest/v1/conversation_members",
         queryParameters = mapOf(
-          "user_id" to "eq.\${requireUserId()}",
+          "user_id" to "eq.${requireUserId()}",
           "select" to "conversation_id,member_role,joined_at,conversations(id,kind,title,description,avatar_path,created_at,updated_at,last_message_at)",
           "order" to "joined_at.desc",
           "limit" to limit.toString()
