@@ -122,6 +122,7 @@ import org.thoughtcrime.securesms.components.compose.DeviceSpecificNotificationB
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsActivity
 import org.thoughtcrime.securesms.auth.SupabaseAuthActivity
 import org.thoughtcrime.securesms.supabase.SupabaseClientFactory
+import org.thoughtcrime.securesms.supabase.SupabasePushRegistration
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsActivity.Companion.manageSubscriptions
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsRepository
 import org.thoughtcrime.securesms.components.settings.app.account.signallogin.verify.SignalLoginVerifyActivity
@@ -1167,6 +1168,7 @@ class MainActivity :
       try {
         val session = bundle?.sessionStore?.currentSession()
         if (session != null) {
+          runCatching { SupabasePushRegistration.unregisterCurrentToken(this@MainActivity) }
           runCatching { bundle.authApi.signOut(session) }
         }
       } finally {
