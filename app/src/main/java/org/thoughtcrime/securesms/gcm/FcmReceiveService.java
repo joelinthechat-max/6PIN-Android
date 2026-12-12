@@ -16,7 +16,7 @@ import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 
 import org.signal.core.util.logging.Log;
-import org.thoughtcrime.securesms.MainActivity;
+import org.thoughtcrime.securesms.auth.SupabaseAuthActivity;
 import org.thoughtcrime.securesms.R;
 import org.thoughtcrime.securesms.dependencies.AppDependencies;
 import org.thoughtcrime.securesms.supabase.SupabasePushRegistration;
@@ -109,7 +109,7 @@ public class FcmReceiveService extends FirebaseMessagingService {
       }
 
       String messageId = remoteMessage.getData().get("message_id");
-      Intent openIntent = new Intent(this, MainActivity.class)
+      Intent openIntent = new Intent(this, SupabaseAuthActivity.class)
         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
       openIntent.putExtra("sixpin.conversation_id", remoteMessage.getData().get("conversation_id"));
       openIntent.putExtra("sixpin.message_id", messageId);
