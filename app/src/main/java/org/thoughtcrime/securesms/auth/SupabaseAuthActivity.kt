@@ -44,6 +44,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
   private var activeSendButton: Button? = null
   private var activeAttachButton: Button? = null
   private var deviceSetupMessage: String? = null
+  private var pendingPushConversationId: String? = null
   private val outgoingMessagePreviews = linkedMapOf<String, String>()
   private var pendingDecryptedAttachment: DecryptedSixPinAttachment? = null
 
@@ -97,6 +98,8 @@ class SupabaseAuthActivity : AppCompatActivity() {
     super.onCreate(savedInstanceState)
 
     clients = runCatching { SupabaseClientFactory.create(this) }.getOrNull()
+    pendingPushConversationId = intent?.getStringExtra("sixpin.conversation_id")
+      ?.takeIf { it.isNotBlank() }
     buildScreen()
 
     if (clients == null) {
@@ -121,7 +124,15 @@ class SupabaseAuthActivity : AppCompatActivity() {
     val callbackUri = intent.data
     if (callbackUri != null && callbackUri.scheme == "sixpin" && callbackUri.host == "auth") {
       handleAuthCallback(callbackUri)
+      return
     }
+
+    intent.getStringExtra("sixpin.conversation_id")
+      ?.takeIf { it.isNotBlank() }
+      ?.let {
+        pendingPushConversationId = it
+        consumePendingPushConversation()
+      }
   }
 
   private fun buildScreen() {
@@ -540,6 +551,27 @@ class SupabaseAuthActivity : AppCompatActivity() {
     root.addView(securityNote, matchWrap(dp(12)))
     setContentView(root)
     refreshConversations()
+    consumePendingPushConversation()
+  }
+
+  private fun consumePendingPushConversation() {
+    val conversationId = pendingPushConversationId ?: return
+    val bundle = clients ?: return
+    if (libsignalManager == null) return
+    pendingPushConversationId = null
+
+    lifecycleScope.launch {
+      try {
+        bundle.authApi.refreshSessionIfNeeded()
+          ?: throw IllegalStateException("Sign in to open this 6PIN conversation.")
+        val myUserId = bundle.chatRepository.currentUserId()
+        val title = resolveConversationTitle(bundle, conversationId, myUserId)
+        showConversation(conversationId, title)
+      } catch (error: Exception) {
+        pendingPushConversationId = conversationId
+        chatHomeStatus?.text = "Could not open the notification conversation: ${safeError(error)}"
+      }
+    }
   }
 
   private fun refreshConversations() {
