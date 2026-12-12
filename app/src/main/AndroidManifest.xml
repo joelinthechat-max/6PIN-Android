@@ -40,17 +40,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.GET_ACCOUNTS" />
     <uses-permission android:name="android.permission.INSTALL_SHORTCUT" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RAISED_THREAD_PRIORITY" />
-    <uses-permission android:name="android.permission.READ_CALL_STATE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
@@ -128,6 +125,7 @@
         <activity
             android:name=".components.webrtc.v2.WebRtcCallActivity"
             android:excludeFromRecents="true"
+            android:enabled="false"
             android:exported="false"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
@@ -448,6 +446,7 @@
 
         <activity
             android:name=".calls.new.NewCallActivity"
+            android:enabled="false"
             android:exported="false"
             android:theme="@style/Signal.DayNight.NoActionBar" />
 
@@ -586,6 +585,7 @@
         <activity
             android:name=".components.settings.conversation.CallInfoActivity"
             android:configChanges="touchscreen|keyboard|keyboardHidden|screenLayout|screenSize"
+            android:enabled="false"
             android:exported="false"
             android:theme="@style/Signal.DayNight.NoActionBar"
             android:windowSoftInputMode="stateAlwaysHidden" />
@@ -728,6 +728,7 @@
             android:name="org.thoughtcrime.securesms.webrtc.VoiceCallShare"
             android:configChanges="touchscreen|keyboard|keyboardHidden|orientation|screenLayout|screenSize"
             android:excludeFromRecents="true"
+            android:enabled="false"
             android:exported="true"
             android:launchMode="singleTask"
             android:permission="android.permission.CALL_PHONE"
@@ -1431,6 +1432,7 @@
 
         <service
             android:name="org.thoughtcrime.securesms.service.webrtc.ActiveCallManager$ActiveCallForegroundService"
+            android:enabled="false"
             android:exported="false"
             android:foregroundServiceType="dataSync|microphone|camera|phoneCall|mediaProjection" />
 
@@ -1631,6 +1633,7 @@
 
         <receiver
             android:name="org.thoughtcrime.securesms.service.webrtc.ActiveCallManager$ActiveCallServiceReceiver"
+            android:enabled="false"
             android:exported="false">
             <intent-filter>
                 <action android:name="org.thoughtcrime.securesms.service.webrtc.ActiveCallAction.DENY" />
