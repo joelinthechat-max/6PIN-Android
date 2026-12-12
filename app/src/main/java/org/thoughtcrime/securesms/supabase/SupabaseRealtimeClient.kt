@@ -11,6 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Small Phoenix-protocol WebSocket adapter for Supabase Realtime.
@@ -33,7 +34,7 @@ class SupabaseRealtimeClient(
       ?: throw IllegalStateException("A signed-in 6PIN session is required for Realtime.")
 
     val base = configuration.baseUrl.newBuilder()
-      .scheme("wss")
+      .scheme("https")
       .addPathSegments("realtime/v1/websocket")
       .addQueryParameter("apikey", configuration.publishableKey)
       .addQueryParameter("vsn", "1.0.0")
@@ -43,7 +44,7 @@ class SupabaseRealtimeClient(
     val closed = AtomicBoolean(false)
     val topic = "realtime:6pin-chat-$conversationId"
     val handler = Handler(Looper.getMainLooper())
-    lateinit var heartbeat: Runnable
+    val heartbeatTask = AtomicReference<Runnable?>()
 
     val request = Request.Builder().url(base).build()
     val socket = httpClient.newWebSocket(
@@ -79,7 +80,7 @@ class SupabaseRealtimeClient(
 
           webSocket.send(join.toString())
 
-          heartbeat = object : Runnable {
+          val heartbeat = object : Runnable {
             override fun run() {
               if (closed.get()) return
               val ref = socketRef.getAndIncrement().toString()
@@ -94,6 +95,7 @@ class SupabaseRealtimeClient(
               handler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
             }
           }
+          heartbeatTask.set(heartbeat)
           handler.postDelayed(heartbeat, HEARTBEAT_INTERVAL_MS)
         }
 
@@ -119,13 +121,13 @@ class SupabaseRealtimeClient(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-          handler.removeCallbacks(heartbeat)
+          heartbeatTask.get()?.let(handler::removeCallbacks)
         }
       }
     )
 
     return SupabaseRealtimeSubscription(socket, handler, closed) {
-      if (::heartbeat.isInitialized) handler.removeCallbacks(heartbeat)
+      heartbeatTask.get()?.let(handler::removeCallbacks)
     }
   }
 
@@ -143,7 +145,6 @@ class SupabaseRealtimeSubscription internal constructor(
   override fun close() {
     if (closed.compareAndSet(false, true)) {
       cleanup()
-      handler.removeCallbacksAndMessages(null)
       socket.close(1000, "Conversation closed")
     }
   }
