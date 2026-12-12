@@ -90,6 +90,34 @@ class SupabaseAuthApi(
     return session
   }
 
+  /**
+   * Refreshes the persisted session before it expires.
+   *
+   * Call this from the app's foreground/session lifecycle before authenticated
+   * repository requests. Invalid refresh tokens clear the local session.
+   */
+  suspend fun refreshSessionIfNeeded(minimumRemainingSeconds: Long = 60L): SupabaseSession? {
+    require(minimumRemainingSeconds >= 0L)
+    val current = sessionStore?.currentSession() ?: return null
+    val now = System.currentTimeMillis() / 1000L
+    if (current.expiresAtEpochSeconds > now + minimumRemainingSeconds) return current
+
+    val refreshToken = current.refreshToken
+    if (refreshToken.isNullOrBlank()) {
+      sessionStore.clearSession()
+      return null
+    }
+
+    return try {
+      refreshSession(refreshToken)
+    } catch (error: SupabaseApiException) {
+      if (error.statusCode == 400 || error.statusCode == 401) {
+        sessionStore.clearSession()
+      }
+      throw error
+    }
+  }
+
   suspend fun getCurrentUser(session: SupabaseSession): JSONObject {
     return JSONObject(
       restClient.request(
