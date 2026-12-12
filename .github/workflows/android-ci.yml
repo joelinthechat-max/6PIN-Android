@@ -44,7 +44,7 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          sdkmanager "platforms;android-37" "build-tools;36.0.0" "ndk;28.0.13004108"
+          sdkmanager --channel=3 "platforms;android-37" "build-tools;36.0.0" "ndk;28.0.13004108"
 
       - name: Build APK and run unit tests
         run: |
