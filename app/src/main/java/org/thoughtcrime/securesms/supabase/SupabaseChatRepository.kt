@@ -54,7 +54,7 @@ class SupabaseChatRepository(
     bio: String = ""
   ): JSONObject? {
     require(displayName.length <= 80) { "Display name is too long." }
-    require(bio.length <= 500) { "Profile bio is too long." }
+    require(bio.length <= 160) { "Profile bio is too long." }
 
     val payload = JSONObject()
       .put("id", requireUserId())
@@ -74,6 +74,69 @@ class SupabaseChatRepository(
     )
     return rows.optJSONObject(0)
   }
+
+
+  /**
+   * Searches only profiles that the current account is allowed to discover.
+   * The database's profile RLS policy remains authoritative.
+   */
+  suspend fun searchProfiles(query: String, limit: Int = 20): JSONArray {
+    val normalized = query.trim()
+    require(normalized.length in 3..48) { "Enter at least 3 characters to search for a 6PIN user." }
+    require(limit in 1..50) { "Profile search limit must be between 1 and 50." }
+    val safeTerm = normalized
+      .replace("\\", "\\\\")
+      .replace("%", "\\%")
+      .replace("_", "\\_")
+      .replace("*", "")
+      .replace(",", "")
+      .replace("(", "")
+      .replace(")", "")
+
+    return JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/profiles",
+        queryParameters = mapOf(
+          "select" to "id,username,display_name,avatar_path,bio",
+          "or" to "(username.ilike.*$safeTerm*,display_name.ilike.*$safeTerm*)",
+          "limit" to limit.toString()
+        )
+      )
+    )
+  }
+
+  suspend fun loadProfile(userId: String): JSONObject? {
+    require(userId.isNotBlank()) { "User ID is required." }
+    val rows = JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/profiles",
+        queryParameters = mapOf(
+          "id" to "eq.$userId",
+          "select" to "id,username,display_name,avatar_path,bio"
+        )
+      )
+    )
+    return rows.optJSONObject(0)
+  }
+
+  suspend fun listConversationMembers(conversationId: String): JSONArray {
+    require(conversationId.isNotBlank()) { "Conversation ID is required." }
+    return JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/conversation_members",
+        queryParameters = mapOf(
+          "conversation_id" to "eq.$conversationId",
+          "select" to "user_id,member_role,joined_at",
+          "order" to "joined_at.asc"
+        )
+      )
+    )
+  }
+
+  fun currentUserId(): String = requireUserId()
 
   suspend fun listMyConversations(limit: Int = 100): JSONArray {
     require(limit in 1..500) { "Conversation limit must be between 1 and 500." }
