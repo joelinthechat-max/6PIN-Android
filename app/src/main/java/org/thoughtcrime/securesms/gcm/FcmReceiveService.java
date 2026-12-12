@@ -153,7 +153,7 @@ public class FcmReceiveService extends FirebaseMessagingService {
 
       if (highPriority) {
         FcmFetchManager.startForegroundService(context);
-      } else if (Build.VERSION.SDK_INT < 26) {
+      } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
         FcmFetchManager.startBackgroundService(context);
       }
     } catch (Exception e) {
