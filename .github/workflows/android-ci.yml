@@ -44,7 +44,11 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          sdkmanager --channel=3 "platforms;android-37" "build-tools;36.0.0" "ndk;28.0.13004108"
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;36.0.0" "ndk;28.0.13004108"
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          if [ -d "$SDK_DIR/platforms/android-37.0" ] && [ ! -e "$SDK_DIR/platforms/android-37" ]; then
+            ln -s android-37.0 "$SDK_DIR/platforms/android-37"
+          fi
 
       - name: Build APK and run unit tests
         run: |
