@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   refresh:
@@ -29,7 +29,13 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Generate and prune SHA-256 verification metadata
+      - name: Bootstrap missing build-logic checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --write-verification-metadata sha256 :Signal-Android:ktlintFormat --no-daemon --no-configuration-cache --max-workers=2
+
+      - name: Rebuild and prune SHA-256 verification metadata
         shell: bash
         run: |
           set -euo pipefail
@@ -41,3 +47,18 @@ jobs:
           name: gradle-verification-metadata-candidate
           path: gradle/verification-metadata.xml
           if-no-files-found: error
+
+      - name: Commit regenerated metadata after bootstrap
+        if: ${{ github.event_name == 'push' && success() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- gradle/verification-metadata.xml; then
+            echo "Metadata already up to date."
+            exit 0
+          fi
+          git add gradle/verification-metadata.xml
+          git commit -m "Refresh Gradle verification metadata"
+          git push origin HEAD:work/6pin-milestone-2-rebrand
