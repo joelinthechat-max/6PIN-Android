@@ -23,7 +23,8 @@ class SupabaseApiException(
 class SupabaseRestClient(
   private val configuration: SupabaseConfiguration,
   private val sessionProvider: SupabaseSessionProvider,
-  private val httpClient: OkHttpClient = OkHttpClient()
+  private val httpClient: OkHttpClient = OkHttpClient(),
+  private val sessionRefresher: (suspend () -> SupabaseSession?)? = null
 ) {
   suspend fun request(
     method: String,
@@ -34,6 +35,7 @@ class SupabaseRestClient(
     bearerToken: String? = null,
     headers: Map<String, String> = emptyMap()
   ): String {
+    if (authenticated && bearerToken == null) sessionRefresher?.invoke()
     val sessionToken = if (authenticated) sessionProvider.currentSession()?.accessToken else null
     val token = bearerToken ?: sessionToken
 
@@ -91,6 +93,7 @@ class SupabaseRestClient(
     encryptedBytes: ByteArray,
     storageContentType: String = "text/plain"
   ) {
+    sessionRefresher?.invoke()
     require(isSafeConversationObjectPath(objectPath)) { "Invalid encrypted attachment path." }
     require(encryptedBytes.isNotEmpty()) { "Encrypted attachment is empty." }
     val token = sessionProvider.currentSession()?.accessToken
@@ -119,6 +122,7 @@ class SupabaseRestClient(
   }
 
   suspend fun downloadEncryptedStorageObject(objectPath: String): ByteArray {
+    sessionRefresher?.invoke()
     require(isSafeConversationObjectPath(objectPath)) { "Invalid encrypted attachment path." }
     val token = sessionProvider.currentSession()?.accessToken
       ?: throw IllegalStateException("A signed-in 6PIN session is required for Storage.")

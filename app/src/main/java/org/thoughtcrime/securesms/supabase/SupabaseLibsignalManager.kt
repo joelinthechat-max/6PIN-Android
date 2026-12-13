@@ -14,6 +14,7 @@ import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.kem.KEMPublicKey
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Account-scoped libsignal session orchestration for 6PIN.
@@ -28,6 +29,7 @@ class SupabaseLibsignalManager(
 ) {
   @Volatile
   private var registeredDeviceId: String? = null
+  private val prekeyRefreshInProgress = AtomicBoolean(false)
 
   suspend fun registerThisDevice(deviceLabel: String): String {
     val publicBundle = store.publicDeviceBundle(deviceLabel)
@@ -44,6 +46,18 @@ class SupabaseLibsignalManager(
   }
 
   fun isDeviceRegistered(): Boolean = registeredDeviceId == store.deviceId()
+
+  /** Replenishes one-time EC and Kyber prekeys after libsignal consumes them. */
+  suspend fun replenishOneTimePrekeysIfNeeded() {
+    if (!isDeviceRegistered() || !prekeyRefreshInProgress.compareAndSet(false, true)) return
+    try {
+      store.ensureInitialKeyMaterial()
+      val availablePrekeys = store.exportOneTimePrekeys()
+      if (availablePrekeys.length() > 0) repository.uploadDevicePrekeys(availablePrekeys)
+    } finally {
+      prekeyRefreshInProgress.set(false)
+    }
+  }
 
   /**
    * Creates missing pairwise Signal sessions with the other conversation
@@ -63,7 +77,6 @@ class SupabaseLibsignalManager(
       val remoteDeviceId = remote.optString("id")
       val remoteDeviceNumber = remote.optInt("device_number", 0)
       if (remoteUserId.isBlank() || remoteDeviceId.isBlank() || remoteDeviceNumber !in 1..255) continue
-      if (remoteUserId == myUserId) continue
       if (remoteDeviceId == myDeviceId) continue
 
       val remoteAddress = SignalProtocolAddress(remoteUserId, remoteDeviceNumber)
@@ -118,7 +131,7 @@ class SupabaseLibsignalManager(
       val deviceId = remote.optString("id")
       val deviceNumber = remote.optInt("device_number", 0)
       if (userId.isBlank() || deviceId.isBlank() || deviceNumber !in 1..255) continue
-      if (userId == store.userId || deviceId == store.deviceId()) continue
+      if (deviceId == store.deviceId()) continue
       if (store.containsSession(SignalProtocolAddress(userId, deviceNumber))) readyCount++
     }
     return readyCount
@@ -152,7 +165,7 @@ class SupabaseLibsignalManager(
       val remoteDeviceId = remote.optString("id")
       val remoteDeviceNumber = remote.optInt("device_number", 0)
       if (remoteUserId.isBlank() || remoteDeviceId.isBlank() || remoteDeviceNumber !in 1..255) continue
-      if (remoteUserId == myUserId || remoteDeviceId == myDeviceId) continue
+      if (remoteDeviceId == myDeviceId) continue
 
       val remoteAddress = SignalProtocolAddress(remoteUserId, remoteDeviceNumber)
       if (!store.containsSession(remoteAddress)) {

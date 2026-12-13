@@ -1,5 +1,7 @@
 package org.thoughtcrime.securesms.supabase
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 data class SupabaseSignUpResult(
@@ -18,6 +20,7 @@ class SupabaseAuthApi(
   private val restClient: SupabaseRestClient,
   private val sessionStore: SupabaseSessionStore? = null
 ) {
+  private val refreshMutex = Mutex()
   suspend fun signUp(email: String, password: String, redirectTo: String? = null): SupabaseSignUpResult {
     require(email.isNotBlank()) { "Email is required." }
     require(password.isNotEmpty()) { "Password is required." }
@@ -240,23 +243,23 @@ class SupabaseAuthApi(
    */
   suspend fun refreshSessionIfNeeded(minimumRemainingSeconds: Long = 60L): SupabaseSession? {
     require(minimumRemainingSeconds >= 0L)
-    val current = sessionStore?.currentSession() ?: return null
-    val now = System.currentTimeMillis() / 1000L
-    if (current.expiresAtEpochSeconds > now + minimumRemainingSeconds) return current
-
-    val refreshToken = current.refreshToken
-    if (refreshToken.isNullOrBlank()) {
-      sessionStore.clearSession()
-      return null
-    }
-
-    return try {
-      refreshSession(refreshToken)
-    } catch (error: SupabaseApiException) {
-      if (error.statusCode == 400 || error.statusCode == 401) {
-        sessionStore.clearSession()
+    return refreshMutex.withLock {
+      val current = sessionStore?.currentSession() ?: return@withLock null
+      val now = System.currentTimeMillis() / 1000L
+      if (current.expiresAtEpochSeconds > now + minimumRemainingSeconds) {
+        return@withLock current
       }
-      throw error
+      val refreshToken = current.refreshToken
+      if (refreshToken.isNullOrBlank()) {
+        sessionStore.clearSession()
+        return@withLock null
+      }
+      try {
+        refreshSession(refreshToken)
+      } catch (error: SupabaseApiException) {
+        if (error.statusCode == 400 || error.statusCode == 401) sessionStore.clearSession()
+        throw error
+      }
     }
   }
 

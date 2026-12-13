@@ -45,7 +45,8 @@ class SupabaseAuthActivity : AppCompatActivity() {
   private var activeAttachButton: Button? = null
   private var deviceSetupMessage: String? = null
   private var pendingPushConversationId: String? = null
-  private val outgoingMessagePreviews = linkedMapOf<String, String>()
+  private var encryptedMessageCache: SupabaseEncryptedMessageCache? = null
+  private var encryptedMessageCacheUserId: String? = null
   private var pendingDecryptedAttachment: DecryptedSixPinAttachment? = null
 
   private val attachmentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -126,6 +127,14 @@ class SupabaseAuthActivity : AppCompatActivity() {
     } else {
       restorePersistentSession()
     }
+  }
+
+  override fun onDestroy() {
+    realtimeSubscription?.close()
+    realtimeSubscription = null
+    pendingDecryptedAttachment?.bytes?.fill(0)
+    pendingDecryptedAttachment = null
+    super.onDestroy()
   }
 
   override fun onNewIntent(intent: android.content.Intent) {
@@ -1074,25 +1083,28 @@ class SupabaseAuthActivity : AppCompatActivity() {
     refreshConversationMessages(conversationId)
     prepareConversationForSending(conversationId)
     val bundle = clients ?: return
-    try {
-      realtimeSubscription = bundle.realtimeClient.subscribeToConversation(
-        conversationId,
-        onChange = {
-          runOnUiThread {
-            if (activeConversationId == conversationId) refreshConversationMessages(conversationId)
-          }
-        },
-        onError = { message ->
-          runOnUiThread {
-            if (activeConversationId == conversationId) {
-              activeConversationStatus?.text = message
+    lifecycleScope.launch {
+      try {
+        bundle.authApi.refreshSessionIfNeeded()
+          ?: throw IllegalStateException("Your 6PIN session has expired. Please sign in again.")
+        if (activeConversationId != conversationId) return@launch
+        realtimeSubscription = bundle.realtimeClient.subscribeToConversation(
+          conversationId,
+          onChange = {
+            runOnUiThread {
+              if (activeConversationId == conversationId) refreshConversationMessages(conversationId)
+            }
+          },
+          onError = { message ->
+            runOnUiThread {
+              if (activeConversationId == conversationId) activeConversationStatus?.text = message
             }
           }
-        }
-      )
-      activeConversationStatus?.text = "Connecting to live conversation updates…"
-    } catch (error: Exception) {
-      activeConversationStatus?.text = "Live updates unavailable. Pull Refresh from the conversation list after going back."
+        )
+        activeConversationStatus?.text = "Connecting to live conversation updates…"
+      } catch (error: Exception) {
+        activeConversationStatus?.text = "Live updates unavailable. Refresh the conversation to reconnect."
+      }
     }
   }
 
@@ -1158,11 +1170,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           clientMessageId = clientMessageId
         )
         val savedId = saved.optString("client_message_id").ifBlank { clientMessageId }
-        outgoingMessagePreviews[savedId] = plaintext
-        while (outgoingMessagePreviews.size > 100) {
-          val first = outgoingMessagePreviews.keys.firstOrNull() ?: break
-          outgoingMessagePreviews.remove(first)
-        }
+        encryptedMessageCache?.put("out:$savedId", plaintext)
         val notification = runCatching {
           bundle.chatRepository.dispatchChatNotification(conversationId, saved.optString("id"))
         }.getOrNull()
@@ -1209,7 +1217,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
         )
         bytes.fill(0)
         val clientMessageId = sent.optString("client_message_id")
-        if (clientMessageId.isNotBlank()) outgoingMessagePreviews[clientMessageId] = "📎 $name"
+        if (clientMessageId.isNotBlank()) encryptedMessageCache?.put("out:$clientMessageId", "📎 $name")
         val notification = runCatching {
           bundle.chatRepository.dispatchChatNotification(conversationId, sent.optString("id"))
         }.getOrNull()
@@ -1246,6 +1254,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
   private fun downloadAndSaveAttachment(
     conversationId: String,
     senderUserId: String,
+    messageId: String,
     encryptedEnvelope: String
   ) {
     val bundle = clients ?: return
@@ -1254,7 +1263,12 @@ class SupabaseAuthActivity : AppCompatActivity() {
     lifecycleScope.launch {
       try {
         val attachment = EncryptedAttachmentService(bundle.chatRepository, manager)
-          .download(conversationId, senderUserId, encryptedEnvelope)
+          .download(
+            conversationId,
+            senderUserId,
+            encryptedEnvelope,
+            encryptedMessageCache?.get("in:$messageId")
+          )
           ?: throw IllegalStateException("This attachment was encrypted for another device.")
         pendingDecryptedAttachment?.bytes?.fill(0)
         pendingDecryptedAttachment = attachment
@@ -1286,6 +1300,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           val encodedCiphertext = message.optString("ciphertext")
           val hasCiphertext = encodedCiphertext.isNotBlank() && encodedCiphertext != "null"
           val clientMessageId = message.optString("client_message_id")
+          val cachedPlaintext = if (messageId.isNotBlank()) encryptedMessageCache?.get("in:$messageId") else null
 
           var bodyText: String
           var decryptedSuccessfully = false
@@ -1294,15 +1309,23 @@ class SupabaseAuthActivity : AppCompatActivity() {
           when {
             deleted -> bodyText = "Message deleted"
             isOutgoing -> {
-              bodyText = outgoingMessagePreviews[clientMessageId]
+              bodyText = encryptedMessageCache?.get("out:$clientMessageId")
                 ?: "You sent an end-to-end encrypted message"
             }
-            hasCiphertext && manager != null -> {
+            hasCiphertext && (manager != null || cachedPlaintext != null) -> {
               try {
-                val decrypted = manager.decryptForThisDevice(senderId, encodedCiphertext)
+                val decrypted = cachedPlaintext ?: manager?.decryptForThisDevice(senderId, encodedCiphertext)
                 if (decrypted == null) {
                   bodyText = "🔒 This message was encrypted for another registered device."
                 } else {
+                  if (cachedPlaintext == null && messageId.isNotBlank()) {
+                    encryptedMessageCache?.put("in:$messageId", decrypted)
+                    manager?.let { activeManager ->
+                      lifecycleScope.launch {
+                        runCatching { activeManager.replenishOneTimePrekeysIfNeeded() }
+                      }
+                    }
+                  }
                   val parsed = runCatching { JSONObject(decrypted) }.getOrNull()
                   if (parsed?.optString("kind") == "6pin_attachment") {
                     attachmentMetadata = parsed
@@ -1346,7 +1369,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
             val download = Button(this@SupabaseAuthActivity).apply {
               text = "Save attachment"
               setOnClickListener {
-                downloadAndSaveAttachment(conversationId, senderId, encodedCiphertext)
+                downloadAndSaveAttachment(conversationId, senderId, messageId, encodedCiphertext)
               }
             }
             container.addView(download, matchWrap())
@@ -1406,7 +1429,9 @@ class SupabaseAuthActivity : AppCompatActivity() {
         activeAttachButton = null
         pendingDecryptedAttachment?.bytes?.fill(0)
         pendingDecryptedAttachment = null
-        outgoingMessagePreviews.clear()
+        encryptedMessageCache?.clear()
+        encryptedMessageCache = null
+        encryptedMessageCacheUserId = null
         deviceSetupMessage = null
         buildScreen()
         showStatus("Signed out of 6PIN.")
@@ -1418,6 +1443,11 @@ class SupabaseAuthActivity : AppCompatActivity() {
     SupabasePushRegistration.registerCurrentToken(this)
     lifecycleScope.launch {
       val bundle = clients ?: return@launch
+      val accountId = bundle.sessionStore.currentSession()?.userId
+      if (!accountId.isNullOrBlank() && encryptedMessageCacheUserId != accountId) {
+        encryptedMessageCache = SupabaseEncryptedMessageCache(this@SupabaseAuthActivity, accountId)
+        encryptedMessageCacheUserId = accountId
+      }
       try {
         val profile = bundle.chatRepository.loadMyProfile()
         if (profile == null) {

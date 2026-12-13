@@ -42,7 +42,7 @@ class EncryptedAttachmentService(
     val encryptedBytes = cipher.doFinal(plaintext)
     val iv = cipher.iv
     val digest = sha256(plaintext)
-    val storagePath = "$conversationId/\${UUID.randomUUID()}.enc"
+    val storagePath = "$conversationId/${UUID.randomUUID()}.enc"
 
     repository.uploadEncryptedAttachment(storagePath, encryptedBytes)
 
@@ -90,10 +90,12 @@ class EncryptedAttachmentService(
   suspend fun download(
     conversationId: String,
     senderUserId: String,
-    encryptedMessageEnvelope: String
+    encryptedMessageEnvelope: String,
+    decryptedMetadataText: String? = null
   ): DecryptedSixPinAttachment? {
     require(conversationId.isNotBlank())
-    val metadataText = libsignal.decryptForThisDevice(senderUserId, encryptedMessageEnvelope)
+    val metadataText = decryptedMetadataText
+      ?: libsignal.decryptForThisDevice(senderUserId, encryptedMessageEnvelope)
       ?: return null
     val metadata = JSONObject(metadataText)
     require(metadata.optString("kind") == "6pin_attachment")

@@ -18,12 +18,19 @@ object SupabaseClientFactory {
   fun create(context: Context): SupabaseClientBundle? {
     val configuration = SupabaseConfiguration.fromBuildConfig() ?: return null
     val sessionStore = AndroidKeystoreSupabaseSessionStore(context.applicationContext)
-    val restClient = SupabaseRestClient(configuration, sessionStore)
+    var authApiRef: SupabaseAuthApi? = null
+    val restClient = SupabaseRestClient(
+      configuration = configuration,
+      sessionProvider = sessionStore,
+      sessionRefresher = { authApiRef?.refreshSessionIfNeeded() }
+    )
+    val authApi = SupabaseAuthApi(restClient, sessionStore)
+    authApiRef = authApi
 
     return SupabaseClientBundle(
       sessionStore = sessionStore,
       restClient = restClient,
-      authApi = SupabaseAuthApi(restClient, sessionStore),
+      authApi = authApi,
       chatRepository = SupabaseChatRepository(restClient, sessionStore),
       realtimeClient = SupabaseRealtimeClient(configuration, sessionStore)
     )

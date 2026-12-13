@@ -357,52 +357,76 @@ class SupabaseChatRepository(
     )
   }
 
-  /**
-   * Marks a message as delivered on the current signed-in account.
-   * The message_receipts primary key is (message_id, user_id).
-   */
+  /** Ensures a receipt exists without rewriting timestamps already recorded. */
   suspend fun markMessageDelivered(messageId: String) {
-    require(messageId.isNotBlank()) { "Message ID is required." }
-    val receipt = JSONObject()
-      .put("message_id", messageId)
-      .put("user_id", requireUserId())
-      .put("delivered_at", java.time.Instant.now().toString())
-
-    restClient.request(
-      method = "POST",
-      path = "rest/v1/message_receipts",
-      queryParameters = mapOf("on_conflict" to "message_id,user_id"),
-      body = receipt.toString(),
-      headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
-    )
+    ensureMessageReceipt(messageId, markRead = false)
   }
 
-  /**
-   * Marks a message as read. Read implies delivered, so both timestamps are set.
-   */
+  /** Read implies delivered; an existing read timestamp is never overwritten. */
   suspend fun markMessageRead(messageId: String) {
-    require(messageId.isNotBlank()) { "Message ID is required." }
-    val now = java.time.Instant.now().toString()
-    val receipt = JSONObject()
-      .put("message_id", messageId)
-      .put("user_id", requireUserId())
-      .put("delivered_at", now)
-      .put("read_at", now)
+    ensureMessageReceipt(messageId, markRead = true)
+  }
 
+  private suspend fun ensureMessageReceipt(messageId: String, markRead: Boolean) {
+    require(messageId.isNotBlank()) { "Message ID is required." }
+    val userId = requireUserId()
+    val filters = mapOf("message_id" to "eq.$messageId", "user_id" to "eq.$userId")
+    val rows = JSONArray(
+      restClient.request(
+        method = "GET",
+        path = "rest/v1/message_receipts",
+        queryParameters = filters + mapOf(
+          "select" to "message_id,user_id,delivered_at,read_at",
+          "limit" to "1"
+        )
+      )
+    )
+    val existing = rows.optJSONObject(0)
+    val now = java.time.Instant.now().toString()
+
+    if (existing == null) {
+      val receipt = JSONObject()
+        .put("message_id", messageId)
+        .put("user_id", userId)
+        .put("delivered_at", now)
+      if (markRead) receipt.put("read_at", now)
+      restClient.request(
+        method = "POST",
+        path = "rest/v1/message_receipts",
+        queryParameters = mapOf("on_conflict" to "message_id,user_id"),
+        body = receipt.toString(),
+        headers = mapOf("Prefer" to "resolution=ignore-duplicates,return=minimal")
+      )
+      if (markRead) {
+        restClient.request(
+          method = "PATCH",
+          path = "rest/v1/message_receipts",
+          queryParameters = filters + ("read_at" to "is.null"),
+          body = JSONObject().put("read_at", now).toString(),
+          headers = mapOf("Prefer" to "return=minimal")
+        )
+      }
+      return
+    }
+
+    val deliveredMissing = existing.isNull("delivered_at")
+    val readMissing = markRead && existing.isNull("read_at")
+    if (!deliveredMissing && !readMissing) return
+
+    val update = JSONObject()
+    if (deliveredMissing) update.put("delivered_at", now)
+    if (readMissing) update.put("read_at", now)
+    val updateFilters = if (readMissing) filters + ("read_at" to "is.null")
+      else filters + ("delivered_at" to "is.null")
     restClient.request(
-      method = "POST",
+      method = "PATCH",
       path = "rest/v1/message_receipts",
-      queryParameters = mapOf("on_conflict" to "message_id,user_id"),
-      body = receipt.toString(),
-      headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+      queryParameters = updateFilters,
+      body = update.toString(),
+      headers = mapOf("Prefer" to "return=minimal")
     )
   }
 
-  /**
-   * Requests a generic FCM notification after the encrypted message has been
-   * committed. The Edge Function validates the user and conversation membership,
-   * filters muted/blocked users and never includes message plaintext in FCM.
-   */
   suspend fun dispatchChatNotification(conversationId: String, messageId: String): JSONObject {
     require(conversationId.isNotBlank() && messageId.isNotBlank())
     return JSONObject(

@@ -77,7 +77,7 @@
 
     <application
         android:name=".ApplicationContext"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:backupAgent=".absbackup.SignalBackupAgent"
         android:enableOnBackInvokedCallback="false"
         android:fullBackupOnly="false"

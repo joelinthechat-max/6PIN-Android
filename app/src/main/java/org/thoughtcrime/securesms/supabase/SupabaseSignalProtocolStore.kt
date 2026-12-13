@@ -206,9 +206,10 @@ class SupabaseSignalProtocolStore(
   ): IdentityKeyStore.IdentityChange {
     return updateState { state ->
       val identities = state.optJSONObject(KEY_IDENTITIES) ?: JSONObject()
-      val existing = identities.optString(address.name)
+      val identityAddress = addressKey(address)
+      val existing = identities.optString(identityAddress)
       val next = encode(identityKey.serialize())
-      identities.put(address.name, next)
+      identities.put(identityAddress, next)
       state.put(KEY_IDENTITIES, identities)
       if (existing.isBlank() || existing == next) {
         IdentityKeyStore.IdentityChange.NEW_OR_UNCHANGED
@@ -225,13 +226,13 @@ class SupabaseSignalProtocolStore(
   ): Boolean {
     if (address == null || identityKey == null) return false
     return readState { state ->
-      val existing = state.optJSONObject(KEY_IDENTITIES)?.optString(address.name).orEmpty()
+      val existing = state.optJSONObject(KEY_IDENTITIES)?.optString(addressKey(address)).orEmpty()
       existing.isBlank() || existing == encode(identityKey.serialize())
     }
   }
 
   override fun getIdentity(address: SignalProtocolAddress): IdentityKey? = readState { state ->
-    val encoded = state.optJSONObject(KEY_IDENTITIES)?.optString(address.name).orEmpty()
+    val encoded = state.optJSONObject(KEY_IDENTITIES)?.optString(addressKey(address)).orEmpty()
     if (encoded.isBlank()) null else IdentityKey(decode(encoded), 0)
   }
 
