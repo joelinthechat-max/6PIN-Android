@@ -143,7 +143,7 @@ jobs:
 
       - name: Upload generated Gradle verification metadata
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: 6pin-gradle-verification-metadata
           if-no-files-found: warn
@@ -151,7 +151,7 @@ jobs:
 
       - name: Upload unit-test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: 6pin-unit-test-reports
           if-no-files-found: ignore
