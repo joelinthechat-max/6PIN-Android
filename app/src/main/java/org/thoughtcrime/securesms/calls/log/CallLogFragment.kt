@@ -288,7 +288,9 @@ class CallLogFragment : Fragment(R.layout.call_log_fragment), CallLogAdapter.Cal
       onClearFilterClicked()
     }
 
-    val conversationFilterBehavior = Objects.requireNonNull<ConversationFilterBehavior?>((binding.recyclerCoordinatorAppBar.layoutParams as CoordinatorLayout.LayoutParams).behavior as ConversationFilterBehavior?)
+    val conversationFilterBehavior =
+      (binding.recyclerCoordinatorAppBar.layoutParams as CoordinatorLayout.LayoutParams).behavior as? ConversationFilterBehavior
+        ?: throw IllegalStateException("Call log conversation filter behavior is missing.")
     conversationFilterBehavior.callback = object : ConversationFilterBehavior.Callback {
       override fun onStopNestedScroll() {
         binding.pullView.onUserDragFinished()
