@@ -261,6 +261,8 @@ android {
   }
 
   defaultConfig {
+    // 6PIN needs a distinct install identity from the Signal app it is based on.
+    applicationId = "com.sixpin.android"
     if (currentHotfixVersion >= maxHotfixVersions) {
       throw AssertionError("Hotfix version offset is too large!")
     }
@@ -592,7 +594,7 @@ androidComponents {
 
     // Starting with minSdk 23, Android leaves native libraries uncompressed, which is fine for the Play Store, but not for our self-distributed APKs.
     // This reverts it to the legacy behavior, compressing the native libraries, and drastically reducing the APK file size.
-    if (variant.name.contains("website", ignoreCase = true) || variant.name.contains("github", ignoreCase = true)) {
+    if (variant.name.contains("website", ignoreCase = true) || variant.name.contains("github", ignoreCase = true) || variant.name == "playProdDebug") {
       variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 
