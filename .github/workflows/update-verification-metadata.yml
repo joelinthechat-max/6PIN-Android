@@ -1,12 +1,6 @@
 name: Refresh Gradle verification metadata
 
 on:
-  # Bootstrap only when this workflow itself changes. Normal pushes no longer
-  # spend time regenerating metadata; manual dispatch remains available.
-  push:
-    branches: [work/6pin-milestone-2-rebrand]
-    paths:
-      - ".github/workflows/update-verification-metadata.yml"
   workflow_dispatch:
 
 permissions:
@@ -48,8 +42,8 @@ jobs:
           path: gradle/verification-metadata.xml
           if-no-files-found: error
 
-      - name: Commit regenerated metadata after bootstrap
-        if: ${{ github.event_name == 'push' && success() }}
+      - name: Commit regenerated metadata after manual dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         shell: bash
         run: |
           set -euo pipefail
