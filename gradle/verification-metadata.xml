@@ -8069,5 +8069,30 @@ https://docs.gradle.org/current/userguide/dependency_verification.html
             <sha256 value="89bd2639ee7dd85727fad2bdab007ef201ee39ea5444580d66e9fc8c941c8633" origin="Maven Central"/>
          </artifact>
       </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-script-runtime" version="2.5.0">
+         <artifact name="kotlin-script-runtime-2.5.0.jar">
+            <sha256 value="a990932c6a7e24c06da8138f1641366f3ccf6b767c79a703c893e4d198789e21" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-common" version="2.5.0">
+         <artifact name="kotlin-scripting-common-2.5.0.jar">
+            <sha256 value="8fe246598b89b3bd03da351072a3782720a774e4781f48feae08b5a6a2f44176" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-embeddable" version="2.5.0">
+         <artifact name="kotlin-scripting-compiler-embeddable-2.5.0.jar">
+            <sha256 value="734700c24b94559aaba0ce6674f8467a6db02a53dc13a9a22a467c7828044818" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-impl-embeddable" version="2.5.0">
+         <artifact name="kotlin-scripting-compiler-impl-embeddable-2.5.0.jar">
+            <sha256 value="a27e1581a94cb219bc4c3086d1c60bff543d365fe065b9f4de033641908b88da" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-jvm" version="2.5.0">
+         <artifact name="kotlin-scripting-jvm-2.5.0.jar">
+            <sha256 value="a435224393bac41e2877e5e28d96fd39c6f068802603ad3106697bd33badfeca" origin="Maven Central"/>
+         </artifact>
+      </component>
    </components>
 </verification-metadata>
