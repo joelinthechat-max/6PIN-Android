@@ -26,6 +26,7 @@ import org.thoughtcrime.securesms.supabase.SupabaseClientBundle
 import org.thoughtcrime.securesms.supabase.SupabaseClientFactory
 import org.thoughtcrime.securesms.supabase.SupabasePushRegistration
 import org.thoughtcrime.securesms.supabase.SupabaseLibsignalManager
+import org.thoughtcrime.securesms.supabase.SupabaseEncryptedMessageCache
 import org.thoughtcrime.securesms.supabase.SupabaseSignalProtocolStore
 import org.thoughtcrime.securesms.supabase.EncryptedAttachmentService
 import org.thoughtcrime.securesms.supabase.DecryptedSixPinAttachment
