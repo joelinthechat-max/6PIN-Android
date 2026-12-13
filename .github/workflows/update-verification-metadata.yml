@@ -1,6 +1,8 @@
 name: Refresh Gradle verification metadata
 
 on:
+  push:
+    branches: [work/6pin-milestone-2-rebrand]
   workflow_dispatch:
 
 permissions:
@@ -13,12 +15,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out working branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: work/6pin-milestone-2-rebrand
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -30,7 +32,7 @@ jobs:
           ./gradlew --write-verification-metadata sha256 :Signal-Android:ktlintFormat --no-daemon --no-configuration-cache --max-workers=2
 
       - name: Upload generated verification metadata for review
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gradle-verification-metadata-candidate
           path: gradle/verification-metadata.xml
