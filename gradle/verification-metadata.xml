@@ -8039,5 +8039,35 @@ https://docs.gradle.org/current/userguide/dependency_verification.html
             <sha256 value="cd3c4dba3b806257e8fb6b7fe0e1ad4ec936bb81efe2ea9ae960810a070cb5f8" origin="Maven Central"/>
          </artifact>
       </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-compat" version="2.5.0">
+         <artifact name="kotlin-build-tools-compat-2.5.0.jar">
+            <sha256 value="f3e8c33ac2f9233e73ea6ced12ef883c20b43bf24a498f654ec82d2d6b7cf38f" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-cri-impl" version="2.5.0">
+         <artifact name="kotlin-build-tools-cri-impl-2.5.0.jar">
+            <sha256 value="50ad893a619caccd92f06694a07b71ad0b792bfbcf8ef5e0639bc5d96e3391b7" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-impl" version="2.5.0">
+         <artifact name="kotlin-build-tools-impl-2.5.0.jar">
+            <sha256 value="8cc03d8c0021b0794f5b8f4d383081bb9f9a8b0b9b7cdd5de9430a822de4317e" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-compiler-embeddable" version="2.5.0">
+         <artifact name="kotlin-compiler-embeddable-2.5.0.jar">
+            <sha256 value="16f389272d6bfd2a02dde9b2f5b99048de8a55ffa03877accb45ec46fba15b81" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-daemon-embeddable" version="2.5.0">
+         <artifact name="kotlin-daemon-embeddable-2.5.0.jar">
+            <sha256 value="68e7b6065b9270e64143b73156898182f9c167c4922ad921d5c1791872a52f8d" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="typescript-export-standalone-embeddable" version="2.5.0">
+         <artifact name="typescript-export-standalone-embeddable-2.5.0.jar">
+            <sha256 value="89bd2639ee7dd85727fad2bdab007ef201ee39ea5444580d66e9fc8c941c8633" origin="Maven Central"/>
+         </artifact>
+      </component>
    </components>
 </verification-metadata>
