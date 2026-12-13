@@ -330,28 +330,39 @@ class SupabaseAuthActivity : AppCompatActivity() {
   }
 
   private fun handleAuthCallback(uri: Uri) {
-    val parameters = uri.fragment.orEmpty()
-      .split("&")
-      .mapNotNull { part ->
-        val pair = part.split("=", limit = 2)
-        if (pair.size == 2) Uri.decode(pair[0]) to Uri.decode(pair[1]) else null
-      }
-      .toMap()
+    val parameters = parseAuthParameters(uri)
+    val authError = parameters["error_description"] ?: parameters["error"]
+    if (!authError.isNullOrBlank()) {
+      showStatus("Email confirmation could not be completed: " + authError.take(160))
+      return
+    }
+
     val accessToken = parameters["access_token"].orEmpty()
     val refreshToken = parameters["refresh_token"].orEmpty()
+    val tokenHash = parameters["token_hash"].orEmpty()
     val type = parameters["type"].orEmpty()
     val expiresIn = parameters["expires_in"]?.toLongOrNull() ?: 3600L
 
-    if (accessToken.isBlank() || refreshToken.isBlank() || type !in setOf("signup", "email", "recovery")) {
-      showStatus("This email link is invalid or has expired. Request a new link and try again.")
+    val hasSessionTokens = accessToken.isNotBlank() && refreshToken.isNotBlank()
+    val hasVerificationHash = tokenHash.isNotBlank() && type in setOf("signup", "email", "recovery")
+    if (!hasSessionTokens && !hasVerificationHash) {
+      showStatus("This email link is invalid or has expired. Request a new confirmation email and try again.")
+      return
+    }
+    if (type !in setOf("signup", "email", "recovery")) {
+      showStatus("This 6PIN email link is not supported. Request a new confirmation email.")
       return
     }
 
     setBusy(true)
     lifecycleScope.launch {
       try {
-        val session = clients?.authApi?.adoptRedirectSession(accessToken, refreshToken, expiresIn)
-          ?: throw IllegalStateException("6PIN authentication is not configured.")
+        val api = clients?.authApi ?: throw IllegalStateException("6PIN authentication is not configured.")
+        val session = if (hasVerificationHash) {
+          api.verifyEmailLink(tokenHash, type)
+        } else {
+          api.adoptRedirectSession(accessToken, refreshToken, expiresIn)
+        }
         if (type == "recovery") {
           recoveryMode = true
           emailInput.visibility = View.GONE
@@ -364,12 +375,11 @@ class SupabaseAuthActivity : AppCompatActivity() {
           resetButton.visibility = View.GONE
           showStatus("Choose a new password for your 6PIN account.")
         } else {
-          val user = clients?.authApi?.getCurrentUser(session)
-            ?: throw IllegalStateException("Could not verify the email link.")
+          val user = api.getCurrentUser(session)
           if (isEmailConfirmed(user)) {
             openMainApp()
           } else {
-            showStatus("Email link accepted. Sign in to continue.")
+            showStatus("Email confirmation was received, but the account is not confirmed yet. Request a new email and try again.")
           }
         }
       } catch (error: Exception) {
@@ -378,6 +388,20 @@ class SupabaseAuthActivity : AppCompatActivity() {
         setBusy(false)
       }
     }
+  }
+
+  private fun parseAuthParameters(uri: Uri): Map<String, String> {
+    val parameters = linkedMapOf<String, String>()
+    uri.queryParameterNames.forEach { name ->
+      uri.getQueryParameter(name)?.let { parameters[name] = it }
+    }
+    uri.fragment.orEmpty().split("&").forEach { part ->
+      val pair = part.split("=", limit = 2)
+      if (pair.size == 2) {
+        parameters[Uri.decode(pair[0])] = Uri.decode(pair[1])
+      }
+    }
+    return parameters
   }
 
   private fun submitPasswordRecovery() {
