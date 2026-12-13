@@ -293,7 +293,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           val session = result.session
           if (session == null) {
             showSignupVerificationPrompt()
-            showStatus("Account created. Enter the six-digit code from your email, or tap Confirm in the email to open 6PIN.")
+            showStatus("Account created. Enter the six-digit code from your email to confirm your address.")
           } else {
             val user = api.getCurrentUser(session)
             if (isEmailConfirmed(user)) {
@@ -310,7 +310,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           if (!isEmailConfirmed(user)) {
             runCatching { api.signOut(session) }
             showSignupVerificationPrompt()
-            showStatus("Your email is not verified yet. Enter the six-digit code from your email, or request a new confirmation email.")
+            showStatus("Your email is not verified yet. Enter the six-digit code from your confirmation email or request a new one below.")
           } else {
             openMainApp()
           }
@@ -486,7 +486,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
     performAuthRequest("Sending verification email…") {
       clients?.authApi?.resendSignupConfirmation(email, redirectTo = AUTH_REDIRECT_URI)
       showSignupVerificationPrompt()
-      "A new confirmation email was requested. Enter its six-digit code here, or use the Confirm link."
+      "A new confirmation email was requested. Enter its six-digit code here."
     }
   }
 
