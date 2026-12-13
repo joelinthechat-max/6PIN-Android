@@ -5,7 +5,6 @@ import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.HasAndroidTest
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -104,12 +103,8 @@ val selectableVariants = listOf(
   "githubProdRelease"
 )
 
-// Wire 5.x iterates Android source sets and expects matching Kotlin source sets.
-// AGP 9.0's built-in Kotlin doesn't create all source sets automatically.
-val kotlinExt = extensions.getByName("kotlin") as KotlinAndroidProjectExtension
-android.sourceSets.all {
-  kotlinExt.sourceSets.findByName(name) ?: kotlinExt.sourceSets.create(name)
-}
+// Wire 6.4.5 reads Kotlin roots from AGP's AndroidSourceSet.kotlin API.
+// AGP 9 built-in Kotlin no longer supports creating legacy KotlinSourceSet objects.
 // AGP 9.0's built-in Kotlin doesn't pick up extra java.srcDir entries from Android
 // source sets, so add shared dirs directly to the relevant Kotlin compile tasks.
 tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class.java).configureEach {
@@ -338,7 +333,6 @@ android {
     ndk {
       abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
     }
-    resourceConfigurations += listOf()
 
     splits {
       abi {
