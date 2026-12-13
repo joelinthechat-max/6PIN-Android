@@ -48,7 +48,15 @@ jobs:
 
     # Run ktlint's formatter before the remote CI task. The formatter only adjusts
     # whitespace/import ordering in the custom Kotlin source files.
-    - name: Format custom Kotlin sources
+    - name: Resolve and record Kotlin compiler-plugin checksums
+      timeout-minutes: 30
+      shell: bash
+      run: |
+        set -euo pipefail
+        chmod +x ./gradlew
+        ./gradlew --write-verification-metadata sha256 :Signal-Android:ktlintFormat --no-daemon --no-configuration-cache --max-workers=2
+
+    - name: Verify dependency checksums and format custom Kotlin sources
       run: ./gradlew :Signal-Android:ktlintFormat --no-daemon --no-configuration-cache --max-workers=2
 
     # Pull requests run the fast custom linter (ciRemote); pushes to main / 8.x branches run the

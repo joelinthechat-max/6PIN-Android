@@ -37,16 +37,23 @@ class EncryptedAttachmentService(
     require(mimeType.isNotBlank() && mimeType.length <= 120) { "A valid file type is required." }
 
     val key = generateAesKey()
-    val cipher = Cipher.getInstance(TRANSFORMATION)
-    cipher.init(Cipher.ENCRYPT_MODE, key)
-    val encryptedBytes = cipher.doFinal(plaintext)
-    val iv = cipher.iv
-    val digest = sha256(plaintext)
-    val storagePath = "$conversationId/${UUID.randomUUID()}.enc"
-
-    repository.uploadEncryptedAttachment(storagePath, encryptedBytes)
+    val keyBytes = key.encoded
+      ?: throw IllegalStateException("The attachment encryption key is not exportable.")
+    var encryptedBytes: ByteArray? = null
+    var uploadedStoragePath: String? = null
 
     try {
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.ENCRYPT_MODE, key)
+      val ciphertext = cipher.doFinal(plaintext)
+      encryptedBytes = ciphertext
+      val iv = cipher.iv
+      val digest = sha256(plaintext)
+      val storagePath = "$conversationId/${UUID.randomUUID()}.enc"
+      uploadedStoragePath = storagePath
+
+      repository.uploadEncryptedAttachment(storagePath, ciphertext)
+
       val metadata = JSONObject()
         .put("kind", "6pin_attachment")
         .put("version", ATTACHMENT_VERSION)
@@ -55,7 +62,7 @@ class EncryptedAttachmentService(
         .put("mime_type", mimeType)
         .put("plain_size", plaintext.size)
         .put("sha256", digest)
-        .put("key", Base64.encodeToString(key.encoded, Base64.NO_WRAP))
+        .put("key", Base64.encodeToString(keyBytes, Base64.NO_WRAP))
         .put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
 
       val encryptedMetadata = libsignal.encryptForConversation(conversationId, metadata.toString())
@@ -74,16 +81,19 @@ class EncryptedAttachmentService(
             messageId = messageId,
             conversationId = conversationId,
             storagePath = storagePath,
-            encryptedSizeBytes = encryptedBytes.size.toLong()
+            encryptedSizeBytes = ciphertext.size.toLong()
           )
         }
       }
       return message
     } catch (error: Exception) {
-      runCatching { repository.deleteEncryptedAttachment(storagePath) }
+      uploadedStoragePath?.let { path ->
+        runCatching { repository.deleteEncryptedAttachment(path) }
+      }
       throw error
     } finally {
-      key.encoded?.fill(0)
+      keyBytes.fill(0)
+      encryptedBytes?.fill(0)
     }
   }
 
@@ -107,31 +117,44 @@ class EncryptedAttachmentService(
     }
     val keyBytes = Base64.decode(metadata.optString("key"), Base64.NO_WRAP)
     val iv = Base64.decode(metadata.optString("iv"), Base64.NO_WRAP)
-    require(keyBytes.size == AES_KEY_BYTES && iv.size == GCM_IV_BYTES) {
-      "The encrypted attachment key metadata is invalid."
-    }
+    var encryptedBytes: ByteArray? = null
+    var plaintextBytes: ByteArray? = null
+    var returnedPlaintext = false
 
-    val encryptedBytes = repository.downloadEncryptedAttachment(storagePath)
-    val cipher = Cipher.getInstance(TRANSFORMATION)
-    cipher.init(
-      Cipher.DECRYPT_MODE,
-      javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
-      GCMParameterSpec(GCM_TAG_BITS, iv)
-    )
-    val plaintext = cipher.doFinal(encryptedBytes)
-    require(plaintext.size == metadata.optInt("plain_size", -1)) {
-      "The downloaded attachment size does not match its encrypted metadata."
-    }
-    require(sha256(plaintext) == metadata.optString("sha256")) {
-      "The downloaded attachment failed its integrity check."
-    }
+    try {
+      require(keyBytes.size == AES_KEY_BYTES && iv.size == GCM_IV_BYTES) {
+        "The encrypted attachment key metadata is invalid."
+      }
 
-    return DecryptedSixPinAttachment(
-      fileName = sanitizeFileName(metadata.optString("file_name")),
-      mimeType = metadata.optString("mime_type").ifBlank { "application/octet-stream" },
-      bytes = plaintext
-    ).also {
+      val downloaded = repository.downloadEncryptedAttachment(storagePath)
+      encryptedBytes = downloaded
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(
+        Cipher.DECRYPT_MODE,
+        javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+        GCMParameterSpec(GCM_TAG_BITS, iv)
+      )
+      val plaintext = cipher.doFinal(downloaded)
+      plaintextBytes = plaintext
+      require(plaintext.size == metadata.optInt("plain_size", -1)) {
+        "The downloaded attachment size does not match its encrypted metadata."
+      }
+      require(sha256(plaintext) == metadata.optString("sha256")) {
+        "The downloaded attachment failed its integrity check."
+      }
+
+      val result = DecryptedSixPinAttachment(
+        fileName = sanitizeFileName(metadata.optString("file_name")),
+        mimeType = metadata.optString("mime_type").ifBlank { "application/octet-stream" },
+        bytes = plaintext
+      )
+      returnedPlaintext = true
+      return result
+    } finally {
       keyBytes.fill(0)
+      iv.fill(0)
+      encryptedBytes?.fill(0)
+      if (!returnedPlaintext) plaintextBytes?.fill(0)
     }
   }
 

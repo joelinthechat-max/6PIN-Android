@@ -31,6 +31,15 @@ import org.thoughtcrime.securesms.supabase.EncryptedAttachmentService
 import org.thoughtcrime.securesms.supabase.DecryptedSixPinAttachment
 import java.util.UUID
 
+private const val SIXPIN_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024 - 32
+
+private class WipingByteArrayOutputStream : java.io.ByteArrayOutputStream() {
+  fun wipe() {
+    buf.fill(0)
+    reset()
+  }
+}
+
 /**
  * 6PIN's Supabase email/password entry point.
  *
@@ -1203,30 +1212,30 @@ class SupabaseAuthActivity : AppCompatActivity() {
 
     lifecycleScope.launch {
       try {
-        val bytes = withContext(Dispatchers.IO) {
-          contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("Could not read the selected attachment.")
+        val bytes = withContext(Dispatchers.IO) { readPickedAttachment(uri) }
+        try {
+          val name = resolveDisplayName(uri)
+          val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
+          val sent = EncryptedAttachmentService(bundle.chatRepository, manager).send(
+            conversationId = conversationId,
+            fileName = name,
+            mimeType = mimeType,
+            plaintext = bytes
+          )
+          val clientMessageId = sent.optString("client_message_id")
+          if (clientMessageId.isNotBlank()) encryptedMessageCache?.put("out:$clientMessageId", "📎 $name")
+          val notification = runCatching {
+            bundle.chatRepository.dispatchChatNotification(conversationId, sent.optString("id"))
+          }.getOrNull()
+          activeConversationStatus?.text = if (notification == null) {
+            "Attachment encrypted and saved. Push notification dispatch could not be confirmed."
+          } else {
+            "Attachment encrypted and saved. Notification dispatch request sent."
+          }
+          refreshConversationMessages(conversationId)
+        } finally {
+          bytes.fill(0)
         }
-        val name = resolveDisplayName(uri)
-        val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
-        val sent = EncryptedAttachmentService(bundle.chatRepository, manager).send(
-          conversationId = conversationId,
-          fileName = name,
-          mimeType = mimeType,
-          plaintext = bytes
-        )
-        bytes.fill(0)
-        val clientMessageId = sent.optString("client_message_id")
-        if (clientMessageId.isNotBlank()) encryptedMessageCache?.put("out:$clientMessageId", "📎 $name")
-        val notification = runCatching {
-          bundle.chatRepository.dispatchChatNotification(conversationId, sent.optString("id"))
-        }.getOrNull()
-        activeConversationStatus?.text = if (notification == null) {
-          "Attachment encrypted and saved. Push notification dispatch could not be confirmed."
-        } else {
-          "Attachment encrypted and saved. Notification dispatch request sent."
-        }
-        refreshConversationMessages(conversationId)
       } catch (error: Exception) {
         activeConversationStatus?.text = "Attachment was not sent: ${safeError(error)}"
       } finally {
@@ -1236,6 +1245,36 @@ class SupabaseAuthActivity : AppCompatActivity() {
           activeAttachButton?.isEnabled = true
         }
       }
+    }
+  }
+
+  /**
+   * Reads a user-selected attachment without allowing an unbounded read into memory.
+   * Unknown-size cloud document streams are also stopped as soon as the V1 limit is exceeded.
+   */
+  private fun readPickedAttachment(uri: Uri): ByteArray {
+    val output = WipingByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    try {
+      val input = contentResolver.openInputStream(uri)
+        ?: throw IllegalStateException("Could not read the selected attachment.")
+      input.use { stream ->
+        var totalBytes = 0
+        while (true) {
+          val count = stream.read(buffer)
+          if (count < 0) break
+          if (count == 0) continue
+          require(totalBytes <= SIXPIN_MAX_ATTACHMENT_BYTES - count) {
+            "Attachments must be smaller than 20 MB."
+          }
+          output.write(buffer, 0, count)
+          totalBytes += count
+        }
+      }
+      return output.toByteArray()
+    } finally {
+      buffer.fill(0)
+      output.wipe()
     }
   }
 
