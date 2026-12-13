@@ -37,7 +37,7 @@ class PromptLogsViewModel(private val context: Application, private val purpose:
   }
 
   fun submitLogs(): Single<String> {
-    val singleSubject = SingleSubject.create<String?>()
+    val singleSubject = SingleSubject.create<String>()
     submitDebugLogRepository.buildAndSubmitLog { result ->
       if (result.isPresent) {
         singleSubject.onSuccess(result.get())
