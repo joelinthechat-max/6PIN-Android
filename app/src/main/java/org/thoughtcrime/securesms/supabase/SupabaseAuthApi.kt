@@ -63,7 +63,7 @@ class SupabaseAuthApi(
         body = JSONObject()
           .put("email", email.trim())
           .put("token", token)
-          .put("type", "signup")
+          .put("type", "email")
           .toString(),
         authenticated = false
       )
