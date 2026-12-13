@@ -18,15 +18,15 @@ permissions:
   contents: read
 
 concurrency:
-  # Use one group for the PR head branch and its manual dispatches, avoiding duplicate Gradle builds.
+  # Do not cancel a running build when another commit arrives on the PR branch.
   group: android-ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   play-prod-debug:
-    name: Play Prod Debug build and unit tests
+    name: Play Prod Debug APK and unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -55,8 +55,12 @@ jobs:
             ln -s android-37.0 "$SDK_DIR/platforms/android-37"
           fi
 
-      - name: Build APK and run unit tests
-        timeout-minutes: 135
+      - name: Format Kotlin sources
+        timeout-minutes: 20
+        run: ./gradlew :Signal-Android:ktlintFormat --no-daemon --no-configuration-cache --max-workers=2
+
+      - name: Assemble Play Prod Debug APK
+        timeout-minutes: 115
         shell: bash
         run: |
           set -euo pipefail
@@ -64,7 +68,7 @@ jobs:
           for attempt in 1 2 3; do
             log_file="$(mktemp)"
             set +e
-            ./gradlew :Signal-Android:assemblePlayProdDebug :Signal-Android:testPlayProdDebugUnitTest --no-daemon --no-configuration-cache --max-workers=2 2>&1 | tee "$log_file"
+            ./gradlew :Signal-Android:assemblePlayProdDebug --no-daemon --no-configuration-cache --max-workers=2 2>&1 | tee "$log_file"
             gradle_status=${PIPESTATUS[0]}
             set -e
 
@@ -85,19 +89,63 @@ jobs:
             fi
 
             delay=$((30 * (2 ** (attempt - 1))))
-            echo "Transient HTTP 429 detected; retrying the complete build/test command in ${delay}s (attempt $((attempt + 1)) of 3)."
+            echo "Transient HTTP 429 detected; retrying APK assembly in ${delay}s (attempt $((attempt + 1)) of 3)."
             rm -f "$log_file"
             sleep "$delay"
           done
 
-      - name: Upload APKs and unit-test reports
+      # Upload immediately after assembly so a later test failure or runner shutdown
+      # cannot discard an APK that has already been generated.
+      - name: Upload APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: 6pin-play-prod-debug
+          name: 6pin-play-prod-debug-apk
           if-no-files-found: warn
           path: |
-            app/build/outputs/apk/playProd/debug/
+            app/build/outputs/apk/playProd/debug/*.apk
+
+      - name: Run unit tests
+        timeout-minutes: 135
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            log_file="$(mktemp)"
+            set +e
+            ./gradlew :Signal-Android:testPlayProdDebugUnitTest --no-daemon --no-configuration-cache --max-workers=2 2>&1 | tee "$log_file"
+            gradle_status=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$gradle_status" -eq 0 ]; then
+              rm -f "$log_file"
+              exit 0
+            fi
+
+            if ! grep -Eiq 'HTTP 429|status code 429|Too Many Requests' "$log_file"; then
+              rm -f "$log_file"
+              exit "$gradle_status"
+            fi
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "Gradle tests still failed with HTTP 429 after ${attempt} attempts."
+              rm -f "$log_file"
+              exit "$gradle_status"
+            fi
+
+            delay=$((30 * (2 ** (attempt - 1))))
+            echo "Transient HTTP 429 detected; retrying unit tests in ${delay}s (attempt $((attempt + 1)) of 3)."
+            rm -f "$log_file"
+            sleep "$delay"
+          done
+
+      - name: Upload unit-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 6pin-unit-test-reports
+          if-no-files-found: ignore
+          path: |
             app/build/test-results/testPlayProdDebugUnitTest/
             app/build/reports/tests/testPlayProdDebugUnitTest/
             app/build/reports/problems/

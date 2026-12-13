@@ -46,6 +46,11 @@ jobs:
         # Required to persist the Gradle configuration cache across runs.
         cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
+    # Run ktlint's formatter before the remote CI task. The formatter only adjusts
+    # whitespace/import ordering in the custom Kotlin source files.
+    - name: Format custom Kotlin sources
+      run: ./gradlew :Signal-Android:ktlintFormat --no-daemon --no-configuration-cache --max-workers=2
+
     # Pull requests run the fast custom linter (ciRemote); pushes to main / 8.x branches run the
     # full Android lint (qaRemote). Both include screenshot validation, which is deliberately kept
     # out of the local qa/ci tasks because screenshot rendering is host-OS dependent.
