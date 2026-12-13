@@ -49,6 +49,31 @@ class SupabaseAuthApi(
     )
   }
 
+  /**
+   * Verifies the six-digit signup code sent by the Supabase confirmation template.
+   * The template must include {{ .Token }} in addition to or instead of the confirmation link.
+   */
+  suspend fun verifySignupOtp(email: String, token: String): SupabaseSession {
+    require(email.isNotBlank()) { "Email is required." }
+    require(token.matches(Regex("^[0-9]{6}$"))) { "Enter the six-digit code from your email." }
+    val response = JSONObject(
+      restClient.request(
+        method = "POST",
+        path = "auth/v1/verify",
+        body = JSONObject()
+          .put("email", email.trim())
+          .put("token", token)
+          .put("type", "signup")
+          .toString(),
+        authenticated = false
+      )
+    )
+    val session = parseSession(response)
+      ?: throw IllegalStateException("Supabase did not return a session after email verification.")
+    sessionStore?.saveSession(session)
+    return session
+  }
+
   suspend fun signInWithPassword(email: String, password: String): SupabaseSession {
     require(email.isNotBlank()) { "Email is required." }
     require(password.isNotEmpty()) { "Password is required." }
