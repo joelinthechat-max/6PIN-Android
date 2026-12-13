@@ -1,5 +1,5 @@
 plugins {
-  alias(libs.plugins.jetbrains.kotlin.jvm)
+  alias(libs.plugins.kotlin.build.logic.jvm)
   id("java-library")
   alias(libs.plugins.ktlint)
 }

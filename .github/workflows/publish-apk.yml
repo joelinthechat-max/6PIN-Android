@@ -1,0 +1,75 @@
+name: Publish 6PIN APK download
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Successful Android build-and-tests workflow run ID"
+        required: true
+        type: string
+      source_sha:
+        description: "Exact commit SHA that produced that build"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish-apk:
+    name: Publish APK from a verified Actions run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Validate source build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          run_json="$(gh api "repos/$REPOSITORY/actions/runs/$BUILD_RUN_ID")"
+          actual_sha="$(jq -r '.head_sha' <<<"$run_json")"
+          conclusion="$(jq -r '.conclusion' <<<"$run_json")"
+          workflow_name="$(jq -r '.name' <<<"$run_json")"
+          if [[ "$actual_sha" != "$SOURCE_SHA" || "$conclusion" != "success" || "$workflow_name" != "Android build and unit tests" ]]; then
+            echo "::error::The selected run is not a successful Android build for the supplied commit."
+            exit 1
+          fi
+
+      - name: Download APK artifact from the validated run
+        uses: actions/download-artifact@v7
+        with:
+          name: 6pin-play-prod-debug-apk
+          path: dist
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish APK as a prerelease asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk_path="$(find dist -type f -name '*.apk' -print -quit)"
+          if [ -z "$apk_path" ]; then
+            echo "::error::No APK was found in the selected successful build artifact."
+            exit 1
+          fi
+          cp "$apk_path" "$GITHUB_WORKSPACE/6PIN-Android-debug.apk"
+          sha256sum "$GITHUB_WORKSPACE/6PIN-Android-debug.apk"
+          test -s "$GITHUB_WORKSPACE/6PIN-Android-debug.apk"
+          tag="6pin-debug-${SOURCE_SHA:0:12}"
+          gh release create "$tag" "$GITHUB_WORKSPACE/6PIN-Android-debug.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" \
+            --title "6PIN Android debug APK (${SOURCE_SHA:0:12})" \
+            --notes "Debug APK built from the validated successful Android build-and-tests workflow run for commit $SOURCE_SHA. This is a test build; email sign-in, FCM, and two-device end-to-end messaging still require runtime verification." \
+            --prerelease

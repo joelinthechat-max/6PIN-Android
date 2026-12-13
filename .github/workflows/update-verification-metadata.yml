@@ -1,0 +1,58 @@
+name: Refresh Gradle verification metadata
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    name: Rebuild Gradle verification metadata for review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out working branch
+        uses: actions/checkout@v7
+        with:
+          ref: work/6pin-milestone-2-rebrand
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Bootstrap missing build-logic checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --write-verification-metadata sha256 :Signal-Android:ktlintFormat --no-daemon --no-configuration-cache --max-workers=2
+
+      - name: Rebuild and prune SHA-256 verification metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew updateVerificationMetadata --no-daemon --no-configuration-cache --max-workers=2
+
+      - name: Upload generated verification metadata for review
+        uses: actions/upload-artifact@v7
+        with:
+          name: gradle-verification-metadata-candidate
+          path: gradle/verification-metadata.xml
+          if-no-files-found: error
+
+      - name: Commit regenerated metadata after manual dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- gradle/verification-metadata.xml; then
+            echo "Metadata already up to date."
+            exit 0
+          fi
+          git add gradle/verification-metadata.xml
+          git commit -m "Refresh Gradle verification metadata"
+          git push origin HEAD:work/6pin-milestone-2-rebrand

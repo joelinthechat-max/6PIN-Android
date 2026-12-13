@@ -5,7 +5,6 @@ import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.HasAndroidTest
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -34,6 +33,17 @@ val canonicalVersionCode = 1794
 val canonicalVersionName = "8.39.2"
 val currentHotfixVersion = 0
 val maxHotfixVersions = 100
+
+// Supabase's publishable key is public-client configuration, never a service-role secret.
+// Supply it at build time with -PSUPABASE_PUBLISHABLE_KEY=... or the matching environment variable.
+fun configuredBuildConfigString(name: String, defaultValue: String): String {
+  val value = providers.gradleProperty(name)
+    .orElse(providers.environmentVariable(name))
+    .orElse(defaultValue)
+    .get()
+  val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+  return "\"$escaped\""
+}
 
 // We don't want versions to ever end in 0 so that they don't conflict with nightly versions
 val possibleHotfixVersions = (0 until maxHotfixVersions).toList().filter { it % 10 != 0 }
@@ -93,12 +103,8 @@ val selectableVariants = listOf(
   "githubProdRelease"
 )
 
-// Wire 5.x iterates Android source sets and expects matching Kotlin source sets.
-// AGP 9.0's built-in Kotlin doesn't create all source sets automatically.
-val kotlinExt = extensions.getByName("kotlin") as KotlinAndroidProjectExtension
-android.sourceSets.all {
-  kotlinExt.sourceSets.findByName(name) ?: kotlinExt.sourceSets.create(name)
-}
+// Wire 6.4.5 reads Kotlin roots from AGP's AndroidSourceSet.kotlin API.
+// AGP 9 built-in Kotlin no longer supports creating legacy KotlinSourceSet objects.
 // AGP 9.0's built-in Kotlin doesn't pick up extra java.srcDir entries from Android
 // source sets, so add shared dirs directly to the relevant Kotlin compile tasks.
 tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class.java).configureEach {
@@ -250,6 +256,8 @@ android {
   }
 
   defaultConfig {
+    // 6PIN needs a distinct install identity from the Signal app it is based on.
+    applicationId = "com.sixpin.android"
     if (currentHotfixVersion >= maxHotfixVersions) {
       throw AssertionError("Hotfix version offset is too large!")
     }
@@ -264,10 +272,12 @@ android {
     targetSdk = libs.versions.targetSdk.get().toInt()
 
     vectorDrawables.useSupportLibrary = true
-    project.ext.set("archivesBaseName", "Signal")
+    project.ext.set("archivesBaseName", "6PIN")
 
     manifestPlaceholders["mapsKey"] = "AIzaSyCSx9xea86GwDKGznCAULE9Y5a8b-TfN9U"
 
+    buildConfigField("String", "SUPABASE_URL", configuredBuildConfigString("SUPABASE_URL", "https://ncrzeuzeqihxerzggkpa.supabase.co"))
+    buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", configuredBuildConfigString("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_hai039IqOjGrA61a78lFPw_WKCI5PdS"))
     buildConfigField("long", "BUILD_TIMESTAMP", getLastCommitTimestamp() + "L")
     buildConfigField("String", "GIT_HASH", "\"${getGitHash()}\"")
     buildConfigField("String", "SIGNAL_URL", "\"https://chat.signal.org\"")
@@ -323,7 +333,6 @@ android {
     ndk {
       abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
     }
-    resourceConfigurations += listOf()
 
     splits {
       abi {
@@ -579,7 +588,7 @@ androidComponents {
 
     // Starting with minSdk 23, Android leaves native libraries uncompressed, which is fine for the Play Store, but not for our self-distributed APKs.
     // This reverts it to the legacy behavior, compressing the native libraries, and drastically reducing the APK file size.
-    if (variant.name.contains("website", ignoreCase = true) || variant.name.contains("github", ignoreCase = true)) {
+    if (variant.name.contains("website", ignoreCase = true) || variant.name.contains("github", ignoreCase = true) || variant.name == "playProdDebug") {
       variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 
@@ -852,6 +861,7 @@ dependencies {
   implementation(libs.rxjava3.rxkotlin)
   implementation(libs.rxdogtag)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.square.okhttp3)
 
   implementation(project(":lib:billing"))
   implementation(project(":feature:media-send"))
@@ -921,6 +931,11 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+  if (name.contains("UnitTest")) {
+    // The large app Robolectric/Compose suite exceeded Gradle's default test-worker heap in CI.
+    maxHeapSize = "4g"
+  }
+
   testLogging {
     events("failed")
     exceptionFormat = TestExceptionFormat.FULL

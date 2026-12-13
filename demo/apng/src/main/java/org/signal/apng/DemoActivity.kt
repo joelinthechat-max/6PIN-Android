@@ -26,7 +26,7 @@ class DemoActivity : ComponentActivity() {
 
     val myAdapter = MyAdapter()
 
-    findViewById<RecyclerView?>(R.id.list).apply {
+    findViewById<RecyclerView>(R.id.list).apply {
       layoutManager = LinearLayoutManager(this@DemoActivity)
       adapter = myAdapter
     }

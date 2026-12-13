@@ -1,0 +1,7 @@
+project_id = "ncrzeuzeqihxerzggkpa"
+
+[functions.send-chat-notification]
+verify_jwt = true
+
+[functions.news-feed]
+verify_jwt = true
