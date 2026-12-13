@@ -243,7 +243,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
     if (recoveryMode) return
     createAccountMode = enabled
     primaryButton.setOnClickListener { submitCredentials() }
-    confirmPasswordInput.visibility = if (enabled) View.VISIBLE else View.GONE
+    confirmPasswordInput.visibility = View.GONE
     primaryButton.text = if (enabled) "Create account" else "Sign in"
     modeButton.text = if (enabled) "I already have an account" else "Create a new account"
     showStatus(if (enabled) "Use an email address you can access. 6PIN will send a verification email." else "Sign in with your email and password.")
@@ -262,10 +262,6 @@ class SupabaseAuthActivity : AppCompatActivity() {
       showStatus("Enter your email address and password.")
       return
     }
-    if (createAccountMode && password != confirmPasswordInput.text.toString()) {
-      showStatus("The passwords do not match.")
-      return
-    }
     if (createAccountMode && password.length < 8) {
       showStatus("Choose a password with at least 8 characters.")
       return
@@ -278,14 +274,14 @@ class SupabaseAuthActivity : AppCompatActivity() {
           val result = api.signUp(email, password, redirectTo = AUTH_REDIRECT_URI)
           val session = result.session
           if (session == null) {
-            showStatus("Account created. Check your email and follow the verification link, then return here to sign in.")
+            showStatus("Account created. Open the confirmation email and tap Confirm. 6PIN should open automatically when your address is verified.")
           } else {
             val user = api.getCurrentUser(session)
             if (isEmailConfirmed(user)) {
               openMainApp()
             } else {
               runCatching { api.signOut(session) }
-              showStatus("Account created. Verify your email before signing in. Use Resend verification email if needed.")
+              showStatus("Account created. Confirm your email, then return to 6PIN. Use Resend verification email if needed.")
             }
           }
         } else {
@@ -293,7 +289,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
           val user = api.getCurrentUser(session)
           if (!isEmailConfirmed(user)) {
             runCatching { api.signOut(session) }
-            showStatus("Please verify your email before using 6PIN. You can request another verification email below.")
+            showStatus("Your email is not verified yet. Open the confirmation email, then return to 6PIN. You can request another email below.")
           } else {
             openMainApp()
           }
