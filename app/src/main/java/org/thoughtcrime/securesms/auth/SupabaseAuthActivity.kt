@@ -1371,7 +1371,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
 
   private fun requestSixPinNotificationPermission() {
     if (
-      android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+      android.os.Build.VERSION.SDK_INT >= 33 &&
       checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED
     ) {
       notificationPermissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
