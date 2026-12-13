@@ -1,0 +1,55 @@
+name: Publish 6PIN APK download
+
+on:
+  push:
+    branches:
+      - work/6pin-milestone-2-rebrand
+    paths:
+      - ".github/workflows/publish-apk.yml"
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-6pin-debug-apk
+  cancel-in-progress: false
+
+jobs:
+  publish-apk:
+    name: Publish verified build artifact as a downloadable APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download APK from successful assembly run
+        uses: actions/download-artifact@v4
+        with:
+          name: 6pin-play-prod-debug-apk
+          path: dist
+          repository: ${{ github.repository }}
+          run-id: 49050373617
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish APK as a prerelease asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk_path="$(find dist -type f -name '*.apk' -print -quit)"
+          if [ -z "$apk_path" ]; then
+            echo "APK was not found in the downloaded Actions artifact."
+            find dist -maxdepth 4 -type f -printf '%p %s bytes\n' || true
+            exit 1
+          fi
+
+          cp "$apk_path" "$GITHUB_WORKSPACE/6PIN-Android-debug.apk"
+          sha256sum "$GITHUB_WORKSPACE/6PIN-Android-debug.apk"
+          test -s "$GITHUB_WORKSPACE/6PIN-Android-debug.apk"
+
+          gh release create "6pin-debug-49050373617" "$GITHUB_WORKSPACE/6PIN-Android-debug.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "197df8c88ada4d83c784f1902336f55aeedc3a97" \
+            --title "6PIN Android debug APK (build 49050373617)" \
+            --notes "Debug APK built from work/6pin-milestone-2-rebrand at commit 197df8c88ada4d83c784f1902336f55aeedc3a97. This is a test build; login, push notifications, production signing, and two-device end-to-end encryption still require separate runtime verification." \
+            --prerelease
