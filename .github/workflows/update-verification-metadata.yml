@@ -1,11 +1,6 @@
 name: Refresh Gradle verification metadata
 
 on:
-  push:
-    branches:
-      - work/6pin-milestone-2-rebrand
-    paths:
-      - ".github/workflows/update-verification-metadata.yml"
   workflow_dispatch:
 
 permissions:
