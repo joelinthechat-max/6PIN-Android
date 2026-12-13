@@ -501,13 +501,29 @@ class SupabaseAuthActivity : AppCompatActivity() {
     }
     root.addView(subtitle, matchWrap())
 
-    val actions = LinearLayout(this).apply {
+    val primaryActions = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
     }
     val newChat = Button(this).apply {
       text = "New chat"
       setOnClickListener { promptForNewChat() }
+    }
+    val newGroup = Button(this).apply {
+      text = "New group"
+      setOnClickListener { promptForNewGroup() }
+    }
+    primaryActions.addView(newChat, LinearLayout.LayoutParams(0, dp(48), 1f))
+    primaryActions.addView(newGroup, LinearLayout.LayoutParams(0, dp(48), 1f))
+    root.addView(primaryActions, matchWrap())
+
+    val secondaryActions = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+    }
+    val editProfile = Button(this).apply {
+      text = "Edit profile"
+      setOnClickListener { promptEditProfile() }
     }
     val refresh = Button(this).apply {
       text = "Refresh"
@@ -517,10 +533,10 @@ class SupabaseAuthActivity : AppCompatActivity() {
       text = "Sign out"
       setOnClickListener { signOutSixPin() }
     }
-    actions.addView(newChat, LinearLayout.LayoutParams(0, dp(48), 1f))
-    actions.addView(refresh, LinearLayout.LayoutParams(0, dp(48), 1f))
-    actions.addView(signOut, LinearLayout.LayoutParams(0, dp(48), 1f))
-    root.addView(actions, matchWrap())
+    secondaryActions.addView(editProfile, LinearLayout.LayoutParams(0, dp(48), 1f))
+    secondaryActions.addView(refresh, LinearLayout.LayoutParams(0, dp(48), 1f))
+    secondaryActions.addView(signOut, LinearLayout.LayoutParams(0, dp(48), 1f))
+    root.addView(secondaryActions, matchWrap())
 
     chatHomeStatus = TextView(this).apply {
       text = "Loading your conversations…"
@@ -639,6 +655,180 @@ class SupabaseAuthActivity : AppCompatActivity() {
       "Private conversation ${conversationId.take(8)}"
     } catch (_: Exception) {
       "Private conversation ${conversationId.take(8)}"
+    }
+  }
+
+  private fun promptEditProfile() {
+    val bundle = clients ?: return
+    chatHomeStatus?.text = "Loading your profile…"
+    lifecycleScope.launch {
+      try {
+        bundle.authApi.refreshSessionIfNeeded()
+          ?: throw IllegalStateException("Sign in again to edit your profile.")
+        val profile = bundle.chatRepository.loadMyProfile()
+        val form = LinearLayout(this@SupabaseAuthActivity).apply {
+          orientation = LinearLayout.VERTICAL
+          setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        val displayNameInput = field(
+          "Display name",
+          InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        ).apply {
+          setText(profile?.optString("display_name").orEmpty())
+        }
+        val usernameInput = field(
+          "Username (3–24 letters, numbers or underscores)",
+          InputType.TYPE_CLASS_TEXT
+        ).apply {
+          setText(profile?.optString("username").orEmpty().takeUnless { it == "null" }.orEmpty())
+        }
+        val bioInput = EditText(this@SupabaseAuthActivity).apply {
+          hint = "Short bio (up to 160 characters)"
+          inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+          minLines = 3
+          maxLines = 4
+          gravity = Gravity.TOP
+          setText(profile?.optString("bio").orEmpty())
+          setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        form.addView(displayNameInput, matchWrap(dp(8)))
+        form.addView(usernameInput, matchWrap(dp(8)))
+        form.addView(bioInput, matchWrap(dp(8)))
+
+        MaterialAlertDialogBuilder(this@SupabaseAuthActivity)
+          .setTitle("Edit your 6PIN profile")
+          .setView(form)
+          .setNegativeButton("Cancel", null)
+          .setPositiveButton("Save") { _, _ ->
+            val displayName = displayNameInput.text.toString().trim()
+            val username = usernameInput.text.toString().trim()
+            val bio = bioInput.text.toString().trim()
+            when {
+              displayName.isBlank() || displayName.length > 80 ->
+                chatHomeStatus?.text = "Display name must contain 1–80 characters."
+              username.isNotEmpty() && !Regex("^[A-Za-z0-9_]{3,24}$").matches(username) ->
+                chatHomeStatus?.text = "Username must be 3–24 letters, numbers or underscores."
+              bio.length > 160 ->
+                chatHomeStatus?.text = "Your bio must be 160 characters or fewer."
+              else -> lifecycleScope.launch {
+                chatHomeStatus?.text = "Saving your profile…"
+                try {
+                  bundle.chatRepository.upsertMyProfile(
+                    displayName = displayName,
+                    username = username.ifBlank { null },
+                    bio = bio
+                  )
+                  chatHomeStatus?.text = "Your 6PIN profile was updated."
+                } catch (error: Exception) {
+                  chatHomeStatus?.text = "Profile update failed: ${safeError(error)}"
+                }
+              }
+            }
+          }
+          .show()
+      } catch (error: Exception) {
+        chatHomeStatus?.text = "Could not load your profile: ${safeError(error)}"
+      }
+    }
+  }
+
+  private fun promptForNewGroup() {
+    val titleInput = field("Group name", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+    MaterialAlertDialogBuilder(this)
+      .setTitle("Create a group")
+      .setMessage("Choose a group name first. You will then select at least two other 6PIN users.")
+      .setView(titleInput)
+      .setNegativeButton("Cancel", null)
+      .setPositiveButton("Choose people") { _, _ ->
+        val title = titleInput.text.toString().trim()
+        if (title.isBlank() || title.length > 80) {
+          chatHomeStatus?.text = "Group name must contain 1–80 characters."
+        } else {
+          promptForGroupPeople(title)
+        }
+      }
+      .show()
+  }
+
+  private fun promptForGroupPeople(groupTitle: String) {
+    val queryInput = field(
+      "Search by username or display name",
+      InputType.TYPE_CLASS_TEXT
+    )
+    MaterialAlertDialogBuilder(this)
+      .setTitle("Find group members")
+      .setMessage("Enter at least 3 characters to search discoverable 6PIN profiles.")
+      .setView(queryInput)
+      .setNegativeButton("Cancel", null)
+      .setPositiveButton("Search") { _, _ ->
+        val query = queryInput.text.toString().trim()
+        if (query.length < 3) {
+          chatHomeStatus?.text = "Enter at least 3 characters to search."
+        } else {
+          searchForGroupMembers(query, groupTitle)
+        }
+      }
+      .show()
+  }
+
+  private fun searchForGroupMembers(query: String, groupTitle: String) {
+    val bundle = clients ?: return
+    chatHomeStatus?.text = "Searching for group members…"
+    lifecycleScope.launch {
+      try {
+        val results = bundle.chatRepository.searchProfiles(query, limit = 50)
+        val currentUserId = bundle.chatRepository.currentUserId()
+        val choices = ArrayList<JSONObject>()
+        for (index in 0 until results.length()) {
+          val profile = results.optJSONObject(index) ?: continue
+          if (profile.optString("id") != currentUserId) choices.add(profile)
+        }
+        if (choices.isEmpty()) {
+          chatHomeStatus?.text = "No discoverable profiles matched that search."
+          return@launch
+        }
+
+        val labels = choices.map { profile ->
+          val name = profile.optString("display_name").ifBlank { "6PIN user" }
+          val username = profile.optString("username").takeUnless { it == "null" }.orEmpty()
+          if (username.isBlank()) name else "$name (@$username)"
+        }.toTypedArray()
+        val selected = BooleanArray(choices.size)
+
+        MaterialAlertDialogBuilder(this@SupabaseAuthActivity)
+          .setTitle("Select people for $groupTitle")
+          .setMultiChoiceItems(labels, selected) { _, which, isChecked ->
+            selected[which] = isChecked
+          }
+          .setNegativeButton("Cancel", null)
+          .setPositiveButton("Create group") { _, _ ->
+            val memberIds = choices.indices
+              .filter { selected[it] }
+              .map { choices[it].optString("id") }
+              .filter { it.isNotBlank() }
+            if (memberIds.size < 2) {
+              chatHomeStatus?.text = "Select at least two other people to create a group."
+            } else {
+              lifecycleScope.launch {
+                chatHomeStatus?.text = "Creating $groupTitle…"
+                try {
+                  val conversationId = bundle.chatRepository.createConversation(
+                    org.thoughtcrime.securesms.supabase.SupabaseConversationKind.GROUP,
+                    memberIds,
+                    title = groupTitle
+                  )
+                  showConversation(conversationId, groupTitle)
+                } catch (error: Exception) {
+                  chatHomeStatus?.text = "Could not create the group: ${safeError(error)}"
+                }
+              }
+            }
+          }
+          .show()
+        chatHomeStatus?.text = "Select at least two people to create a group."
+      } catch (error: Exception) {
+        chatHomeStatus?.text = "Group member search failed: ${safeError(error)}"
+      }
     }
   }
 
