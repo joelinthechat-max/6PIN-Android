@@ -87,10 +87,12 @@ class SupabaseAuthActivity : AppCompatActivity() {
   private lateinit var emailInput: EditText
   private lateinit var passwordInput: EditText
   private lateinit var confirmPasswordInput: EditText
+  private lateinit var verificationCodeInput: EditText
   private lateinit var statusText: TextView
   private lateinit var primaryButton: Button
   private lateinit var modeButton: Button
   private lateinit var resendButton: Button
+  private lateinit var verifyCodeButton: Button
   private lateinit var resetButton: Button
   private var recoveryMode = false
   private var createAccountMode = false
@@ -185,9 +187,14 @@ class SupabaseAuthActivity : AppCompatActivity() {
     confirmPasswordInput = field("Confirm password", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
       visibility = View.GONE
     }
+    verificationCodeInput = field("6-digit email code", InputType.TYPE_CLASS_NUMBER).apply {
+      filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+      visibility = View.GONE
+    }
     content.addView(emailInput, matchWrap(dp(24)))
     content.addView(passwordInput, matchWrap(dp(12)))
     content.addView(confirmPasswordInput, matchWrap(dp(12)))
+    content.addView(verificationCodeInput, matchWrap(dp(12)))
 
     primaryButton = Button(this).apply {
       text = "Sign in"
@@ -212,6 +219,13 @@ class SupabaseAuthActivity : AppCompatActivity() {
       setOnClickListener { resendVerification() }
     }
     content.addView(resendButton, matchWrap(dp(4)))
+
+    verifyCodeButton = Button(this).apply {
+      text = "Verify email code"
+      visibility = View.GONE
+      setOnClickListener { verifySignupCode() }
+    }
+    content.addView(verifyCodeButton, matchWrap(dp(4)))
 
     statusText = TextView(this).apply {
       textSize = 14f
@@ -244,6 +258,10 @@ class SupabaseAuthActivity : AppCompatActivity() {
     createAccountMode = enabled
     primaryButton.setOnClickListener { submitCredentials() }
     confirmPasswordInput.visibility = View.GONE
+    if (!enabled) {
+      verificationCodeInput.visibility = View.GONE
+      verifyCodeButton.visibility = View.GONE
+    }
     primaryButton.text = if (enabled) "Create account" else "Sign in"
     modeButton.text = if (enabled) "I already have an account" else "Create a new account"
     showStatus(if (enabled) "Use an email address you can access. 6PIN will send a verification email." else "Sign in with your email and password.")
@@ -274,14 +292,16 @@ class SupabaseAuthActivity : AppCompatActivity() {
           val result = api.signUp(email, password, redirectTo = AUTH_REDIRECT_URI)
           val session = result.session
           if (session == null) {
-            showStatus("Account created. Open the confirmation email and tap Confirm. 6PIN should open automatically when your address is verified.")
+            showSignupVerificationPrompt()
+            showStatus("Account created. Enter the six-digit code from your email, or tap Confirm in the email to open 6PIN.")
           } else {
             val user = api.getCurrentUser(session)
             if (isEmailConfirmed(user)) {
               openMainApp()
             } else {
               runCatching { api.signOut(session) }
-              showStatus("Account created. Confirm your email, then return to 6PIN. Use Resend verification email if needed.")
+              showSignupVerificationPrompt()
+              showStatus("Account created. Enter the six-digit code from your email, or tap Confirm in the email to open 6PIN.")
             }
           }
         } else {
@@ -289,7 +309,8 @@ class SupabaseAuthActivity : AppCompatActivity() {
           val user = api.getCurrentUser(session)
           if (!isEmailConfirmed(user)) {
             runCatching { api.signOut(session) }
-            showStatus("Your email is not verified yet. Open the confirmation email, then return to 6PIN. You can request another email below.")
+            showSignupVerificationPrompt()
+            showStatus("Your email is not verified yet. Enter the six-digit code from your email, or request a new confirmation email.")
           } else {
             openMainApp()
           }
@@ -464,7 +485,51 @@ class SupabaseAuthActivity : AppCompatActivity() {
     }
     performAuthRequest("Sending verification email…") {
       clients?.authApi?.resendSignupConfirmation(email, redirectTo = AUTH_REDIRECT_URI)
-      "If the account is awaiting verification, a new confirmation email has been requested."
+      showSignupVerificationPrompt()
+      "A new confirmation email was requested. Enter its six-digit code here, or use the Confirm link."
+    }
+  }
+
+  private fun showSignupVerificationPrompt() {
+    verificationCodeInput.visibility = View.VISIBLE
+    verifyCodeButton.visibility = View.VISIBLE
+  }
+
+  private fun verifySignupCode() {
+    if (busy) return
+    val email = emailInput.text.toString().trim()
+    val code = verificationCodeInput.text.toString().trim()
+    if (email.isBlank()) {
+      showStatus("Enter the email address used to create your 6PIN account.")
+      return
+    }
+    if (!code.matches(Regex("^[0-9]{6}$"))) {
+      showStatus("Enter the six-digit code from your confirmation email.")
+      return
+    }
+    val api = clients?.authApi ?: return
+    setBusy(true)
+    lifecycleScope.launch {
+      try {
+        val session = api.verifySignupOtp(email, code)
+        val user = api.getCurrentUser(session)
+        if (isEmailConfirmed(user)) {
+          verificationCodeInput.text.clear()
+          openMainApp()
+        } else {
+          showStatus("The email code was accepted, but the account is not confirmed yet. Try the Confirm link or request a new code.")
+        }
+      } catch (error: Exception) {
+        showStatus(
+          if (error is SupabaseApiException && (error.statusCode == 400 || error.statusCode == 401)) {
+            "That code is invalid or expired. Request a new confirmation email and try again."
+          } else {
+            safeError(error)
+          }
+        )
+      } finally {
+        setBusy(false)
+      }
     }
   }
 
