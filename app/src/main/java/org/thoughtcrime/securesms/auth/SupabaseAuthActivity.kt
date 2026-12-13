@@ -55,6 +55,14 @@ class SupabaseAuthActivity : AppCompatActivity() {
     }
   }
 
+  private val notificationPermissionLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    if (!granted) {
+      chatHomeStatus?.text = "Notifications are turned off. You can enable 6PIN notifications in Android Settings."
+    }
+  }
+
   private val attachmentSaver = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
     val attachment = pendingDecryptedAttachment
     pendingDecryptedAttachment = null
@@ -1357,6 +1365,16 @@ class SupabaseAuthActivity : AppCompatActivity() {
       }
 
       showChatHome()
+      requestSixPinNotificationPermission()
+    }
+  }
+
+  private fun requestSixPinNotificationPermission() {
+    if (
+      android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+      checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED
+    ) {
+      notificationPermissionLauncher.launch("android.permission.POST_NOTIFICATIONS")
     }
   }
 
