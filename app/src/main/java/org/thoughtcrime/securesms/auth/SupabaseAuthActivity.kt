@@ -1468,6 +1468,7 @@ class SupabaseAuthActivity : AppCompatActivity() {
     primaryButton.isEnabled = !value
     modeButton.isEnabled = !value
     resendButton.isEnabled = !value
+    verifyCodeButton.isEnabled = !value
     resetButton.isEnabled = !value
   }
 
