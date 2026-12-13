@@ -115,7 +115,7 @@ class SupabaseAuthApi(
    */
   suspend fun verifyEmailLink(tokenHash: String, type: String = "signup"): SupabaseSession {
     require(tokenHash.isNotBlank()) { "Verification token is required." }
-    require(type == "signup" || type == "recovery") { "Unsupported email verification type." }
+    require(type == "signup" || type == "email" || type == "recovery") { "Unsupported email verification type." }
 
     val response = JSONObject(
       restClient.request(
