@@ -1,8 +1,12 @@
 name: Refresh Gradle verification metadata
 
 on:
+  # Bootstrap only when this workflow itself changes. Normal pushes no longer
+  # spend time regenerating metadata; manual dispatch remains available.
   push:
     branches: [work/6pin-milestone-2-rebrand]
+    paths:
+      - ".github/workflows/update-verification-metadata.yml"
   workflow_dispatch:
 
 permissions:
@@ -10,9 +14,9 @@ permissions:
 
 jobs:
   refresh:
-    name: Generate SHA-256 dependency metadata for review
+    name: Rebuild Gradle verification metadata for review
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 180
     steps:
       - name: Check out working branch
         uses: actions/checkout@v7
@@ -25,11 +29,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Generate SHA-256 verification metadata
+      - name: Generate and prune SHA-256 verification metadata
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --write-verification-metadata sha256 :Signal-Android:ktlintFormat --no-daemon --no-configuration-cache --max-workers=2
+          ./gradlew updateVerificationMetadata --no-daemon --no-configuration-cache --max-workers=2
 
       - name: Upload generated verification metadata for review
         uses: actions/upload-artifact@v7
